@@ -10,7 +10,7 @@ The repository is Roundabout, a browser app that turns photos or a video of a sm
 
 Read these first, in this order: `CLAUDE.md`, `docs/BUILD_GUIDE.md`, `AGENTS.md`, and the skill in `.claude/skills/calm-layout/SKILL.md`. The guide has the research on PhotoCatch, the plan for the fork, the reasons behind each choice, the test results so far, and what is left.
 
-What already works: adding photos or a video, picking the sharpest frames, five quality levels (Preview, Low, Medium, High, Extra high) in `src/engine/quality.js`, building a model, removing the table, a flat closed base, crop, turn, real size from one measurement, and export to 3MF, STL, OBJ, GLB and USDZ. Two real photo sets come with it as examples. There is an MCP server in `mcp/` with a guide for agents. It is live on GitHub Pages, and every push to `main` publishes it. The results so far, all on a machine with no graphics card, are in section 8 of the guide.
+What already works: adding photos or a video, picking the sharpest frames, five quality levels (Preview, Low, Medium, High, Extra high) in `src/engine/quality.js`, building a model, removing the table, a flat closed base, crop, turn, real size from one measurement, and export to 3MF, STL, OBJ, GLB and USDZ. Two real photo sets come with it as examples. There is an MCP server in `mcp/` with a guide for agents. It is set up for GitHub Pages: every push to `main` publishes it. The results so far, all on a machine with no graphics card, are in section 8 of the guide.
 
 Start like this:
 

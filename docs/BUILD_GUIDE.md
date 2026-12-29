@@ -160,21 +160,29 @@ server and the real app.
 
 | Input | Level | Time | Placed | Closed | Shape error, middle value | Shape error, 90% under |
 |---|---|---|---|---|---|---|
-| **Real:** bronze axe, 54 photos | Preview | 2 min 51 s | 54 of 54 | yes | 0.7 mm | 4.7 mm |
+| **Real:** stone hound, 65 phone photos | Preview | 2 min 43 s | 60 of 60 | yes | 0.4% of its height | 2.2% |
+| **Real:** stone hound, 65 phone photos | Low | 8 min 50 s | 60 of 60 | yes | 0.4% of its height | 2.3% |
 | **Real:** Buddha head, 67 photos | Preview | 2 min 22 s | 59 of 60 | yes | no reference | |
-AXELOW
+| **Real:** Buddha head, 67 photos | Low | 7 min 10 s | 66 of 67 | yes | no reference | |
 | Computer-made rock, 48 photos | Preview | 4 min 12 s | 48 of 48 | yes | 0.22 mm | 0.9 mm |
 | Computer-made rock, 24 s video | Preview | 4 min 22 s | 54 of 54 | yes | 0.22 mm | 0.6 mm |
 
-- **The axe** is about 110 mm long. It was compared with the model its photographers made in PhotoScan and scaled with an 80 mm bar, after the best fit of position and scale. So this is an error in shape, not in size. The large errors are in the open socket, which the app closes over, and in white specks of background along the edges.
+- **The hound** was compared with the model its photographer made in PhotoScan from 121 full-size photos, without the plinth, after the best fit of position and scale. So this is an error in shape, not in size, and that model has errors of its own.
 - **The rock** is 93.8 × 81.8 × 95.8 mm and 338.2 cm³. Both models came out at 345 cm³, 2% too large, given only the height.
-- The real photos are the bundled examples, 1920 px on the long side.
+- The real photos are the bundled examples, 1600 and 1920 px on the long side.
 - WebGPU was run once on an emulated card with ten small photos, to check that the path works.
 
-**What the real photos changed.** The first version passed on the rock and failed on both
-real sets: 21 and 18 of 32 photos placed, and models full of background. Three fixes: many
-more photos placed at each level, depth kept only when two other photos agree, and a table
-search that doesn't depend on luck when the table is a small part of the picture.
+**What the real photos changed.** The first version passed on the rock and failed on real
+photos: 21 and 18 of 32 placed, and models full of background. Three fixes: many more photos
+placed at each level, depth kept only when two other photos agree, and a table search that
+doesn't depend on luck when the table is a small part of the picture.
+
+**Don't turn the object over partway.** A museum set of a bronze axe was turned over halfway,
+with a patterned scale card beside it that stayed put. Preview happened to place it well. Low
+put the two halves in the wrong places, found no table, and then ran for minutes until the
+memory was gone. Now a coarse surface is made first: contradicting points give about two
+million triangles where an object gives 30,000, and the app stops there and says that the
+photos don't agree. Joining two sides of an object is a feature for later.
 
 **No real video yet.** Clearly licensed ones exist, and the build machine could not
 download from their sites. Best first: TIP3D version 1 on Zenodo (10.5281/zenodo.20037904,
@@ -205,6 +213,8 @@ Each step ends with a check that a person or a session can run.
 
 - Shiny, clear and plain white objects fail in every photogrammetry tool. Matte spray or tape marks help.
 - A turntable with a still background fails today (step 6). Walk around the object instead.
+- An object turned over partway through the photos fails, with a message. Use the photos of one side.
+- Thin edges can keep a few bits of background color, as on the hound's ears and mouth at Low.
 - The size is only as good as the one length you measure. Longer is better.
 - Phones can take the photos and open the app, but have little memory. Preview and Low only.
 - On GitHub Pages the first visit reloads once, to switch threads on.
