@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 const worker = (name, files) => `// Built by scripts/vite-offline.mjs
 const CACHE = ${JSON.stringify(name)}
 const FILES = ${JSON.stringify(files)}
-self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))))
+self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'no-cache' }))))))
 self.addEventListener('activate', (e) =>
   e.waitUntil(
     caches
@@ -14,7 +14,12 @@ self.addEventListener('activate', (e) =>
       .then(() => self.clients.claim()),
   ),
 )
-self.addEventListener('message', (e) => e.data === 'update' && self.skipWaiting())
+// A new version takes over on the first screen, and only when no other tab could be building.
+self.addEventListener('message', async (e) => {
+  if (e.data !== 'update') return
+  const tabs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  if (tabs.length === 1) self.skipWaiting()
+})
 // Threads need these headers. A host that can't send them, such as GitHub Pages, gets them here.
 const isolated = (r) => {
   if (!r || r.status === 0) return r
@@ -38,8 +43,8 @@ export function offlineCopy() {
     generateBundle(_, bundle) {
       const files = Object.keys(bundle).filter((f) => !f.endsWith('.map'))
       const hash = createHash('sha256').update(files.sort().join('\n'))
-      const html = bundle['index.html']
-      if (html) hash.update(String(html.source))
+      // Built files carry a hash in their name. These don't, so their contents count.
+      for (const f of ['index.html', 'public/icon.svg', 'public/manifest.webmanifest', 'scripts/vite-offline.mjs']) hash.update(readFileSync(new URL(`../${f}`, import.meta.url)))
       // The licenses travel with every build.
       const notices = ['LICENSE', 'THIRD_PARTY.md', 'src/wasm/third-party.json'].map((f) => `=== WebSfM ${f} ===\n${readFileSync(new URL(`../engine/${f}`, import.meta.url), 'utf8')}`)
       this.emitFile({ type: 'asset', fileName: 'notices.txt', source: notices.join('\n\n') })
