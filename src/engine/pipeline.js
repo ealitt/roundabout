@@ -29,7 +29,7 @@ import { focusOf, spreadViews } from '../geometry/cameras.js'
 import { toBytes } from '../geometry/finish.js'
 import { graphicsCard } from './device.js'
 import { ScanError } from './errors.js'
-import { surfaceSettings } from './surface.js'
+import { COARSE, isTangled, surfaceSettings } from './surface.js'
 
 const PROJECT_NAME = 'roundabout-build'
 let core = null
@@ -115,7 +115,7 @@ export async function deviceReport() {
  * Photos → cameras and points. `onStep({ step, fraction, note })`, `onLive({ cameras, points })`.
  * → { cloud, cameras, focus, stats }
  */
-export async function reconstructPhotos({ files, level, fromVideo, onStep, onLive }) {
+export async function reconstructPhotos({ files, level, fromVideo, onStep, onLive, onCameras }) {
   const c = boot()
   const { pipeline, recon, images, compute } = c
   // A software "graphics card" is slower than the engine's own processor path.
@@ -178,19 +178,21 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
         strategy: fromVideo ? 'sequential' : n <= 80 ? 'exhaustive' : 'retrieval',
         sequentialOverlap: 8,
         sequentialLoopClosure: !!fromVideo,
+        ...level.match,
         useGpu: runtime.useGpu,
       }),
       'no-matches',
     )
 
     begin('cameras')
-    check(await pipeline.runReconstruct({ ...RECONSTRUCT_DEFAULTS }), 'no-cameras')
+    check(await pipeline.runReconstruct({ ...RECONSTRUCT_DEFAULTS, ...level.place }), 'no-cameras')
     const sparse = recon.mainSparseCloud
     const placed = sparse?.cameras?.size ?? 0
     if (placed < 3) throw new ScanError('no-cameras')
     const cameras = cameraList(sparse.cameras, images.images)
     const focus = focusOf(cameras)
     onLive?.(snapshot(sparse))
+    onCameras?.(cameras)
     if (focus) {
       const h = focus.radius * 1.15
       recon.setRegion({ min: focus.center.map((v) => v - h), max: focus.center.map((v) => v + h) })
@@ -233,17 +235,19 @@ export async function surfaceFrom({ points, level, onStep }) {
   releaseIdleWorkers()
   onStep({ step: 'surface', fraction: 0 })
   const { count, pos, nrm, col } = points
-  const { mesh } = await meshify(
-    {
-      dense: { count, pos, nrm, col },
-      settings: surfaceSettings(level),
-    },
-    {
-      onLog: (m, l) => core.log.log(m, l, 'Products'),
-      onProgress: (d, t, _l, f) => onStep({ step: 'surface', fraction: f ?? (t ? d / t : 0) }),
-      transfer: [pos.buffer, nrm.buffer, ...(col ? [col.buffer] : [])],
-    },
-  )
+  const solve = (depth, dense, share) =>
+    meshify(
+      { dense, settings: { ...surfaceSettings(level), depth } },
+      {
+        onLog: (m, l) => core.log.log(m, l, 'Products'),
+        onProgress: (d, t, _l, f) => onStep({ step: 'surface', fraction: share[0] + (share[1] - share[0]) * (f ?? (t ? d / t : 0)) }),
+        transfer: [dense.pos.buffer, dense.nrm.buffer, ...(dense.col ? [dense.col.buffer] : [])],
+      },
+    )
+  const fine = level.mesh > COARSE
+  let { mesh } = await solve(COARSE, fine ? { count, pos: pos.slice(), nrm: nrm.slice(), col: null } : { count, pos, nrm, col }, fine ? [0, 0.15] : [0, 1])
+  if (isTangled(mesh?.count ?? 0)) throw new ScanError('photos-disagree')
+  if (fine) ({ mesh } = await solve(level.mesh, { count, pos, nrm, col }, [0.15, 1]))
   if (!mesh?.nVerts) throw new ScanError('no-surface')
   return mesh
 }

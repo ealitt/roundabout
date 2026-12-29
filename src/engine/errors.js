@@ -30,6 +30,10 @@ export const PROBLEMS = {
     title: 'The object couldn’t be told apart from the table',
     body: 'Turn off Remove table under Advanced, build again, then crop the model by hand.',
   },
+  'photos-disagree': {
+    title: 'The photos don’t agree with each other',
+    body: 'The object, or things around it, probably moved between photos. If you turned it over partway, use only the photos from one side.',
+  },
   'no-surface': { title: 'The surface couldn’t be built', body: 'Try one quality level lower, or add photos from more angles.' },
   memory: {
     title: 'This device ran out of memory',

@@ -12,3 +12,9 @@ export const surfaceSettings = (level) => ({
   colorize: true,
   tiles: 'off',
 })
+
+// A first, coarse surface shows in seconds whether the points describe one thing. An object
+// comes to about 30,000 triangles here. Photos that contradict each other (an object turned
+// over partway) come to millions, and the full surface would then take all the memory.
+export const COARSE = 6
+export const isTangled = (triangles) => triangles > 300_000

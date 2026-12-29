@@ -11,7 +11,7 @@ Mac, Windows and Chromebook, and nothing is uploaded.
 
 **Open it: https://ealitt.github.io/roundabout/**
 
-It comes with two real photo sets to try: a Bronze Age axe and a Buddha head. Who took them, and
+It comes with two real photo sets to try: a stone hound and a Buddha head. Who took them, and
 under which license: [CREDITS.md](public/examples/CREDITS.md).
 
 ## Run it

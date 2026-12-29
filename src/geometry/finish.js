@@ -68,6 +68,10 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
       keep = find((i) => isRim(i) || bad[i]) ?? keep
     }
   }
+  // Without a table (an object on a stand, or a table no photo shows) the object is still
+  // the largest connected thing in the middle. The specks around it must go in any case:
+  // a surface through them takes minutes and all the memory there is.
+  if (!keep && removeTable) keep = isolateObject(p, count, { floor: -reach, reach: reach * 0.95, cell: Math.max(gap * 2, reach / 130) })
   const isolated = !!keep
   if (!keep) {
     keep = new Uint8Array(count)
@@ -83,7 +87,7 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
     }
   let base = new Float64Array(0)
   const cell = Math.max(gap * 1.5, height / 120)
-  if (isolated && flatBase) base = footprint(p, keep, count, { cell, height, floor })
+  if (table && isolated && flatBase) base = footprint(p, keep, count, { cell, height, floor })
   const m = base.length / 2
   const total = kept.length + m
   const out = { count: total, pos: new Float64Array(total * 3), nrm: new Float32Array(total * 3), col: col ? new Uint8Array(total * 3) : null }

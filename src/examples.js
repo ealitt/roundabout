@@ -5,19 +5,19 @@ const numbered = (n) => Array.from({ length: n }, (_, i) => `${String(i + 1).pad
 
 export const EXAMPLES = [
   {
-    id: 'axe',
-    name: 'Bronze Age axe',
-    about: '54 photos on a turntable',
+    id: 'hound',
+    name: 'Stone hound',
+    about: '65 phone photos, walking around it',
     kind: 'photos',
-    files: numbered(54),
-    megabytes: 7,
-    size: 'The real axe is about 110 mm from end to end.',
+    files: numbered(65),
+    megabytes: 20,
+    size: null,
     credit: {
-      title: 'Arreton Down socketed axe',
-      by: 'Andy Bevan, Chiara Bonacchi, Adi Keinan-Schoonbaert, Dan Pett and Neil Wilkin, for MicroPasts',
-      source: 'https://github.com/MicroPasts/socketed-axe-version2',
+      title: 'Ascott Hound',
+      by: 'Daniel Pett',
+      source: 'https://github.com/portableant/ascottHouseHound',
       ...CC_BY,
-      changes: 'Photos made smaller',
+      changes: '65 of the 121 photos, made smaller, with number plates blurred',
     },
   },
   {

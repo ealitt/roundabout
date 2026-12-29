@@ -155,36 +155,44 @@ without the person's yes.
 
 ### Results so far (December 29, 2026)
 
-One computer-made rock, 93.8 × 81.8 × 95.8 mm, 338.2 cm³, on a machine with four
-processor cores and **no graphics card**. Height was the one length given.
+All on a machine with four processor cores and **no graphics card**, through the MCP
+server and the real app.
 
-| Input | Level | Time | Placed | Closed | Volume | Shape error, middle value | Shape error, 90% under |
-|---|---|---|---|---|---|---|---|
-| 32 photos | Preview | 4 min 36 s | 32 of 32 | yes | 336.9 cm³ | 0.24 mm | 0.9 mm |
-| 24 s video, 32 frames | Preview | 4 min 39 s | 32 of 32 | yes | 357.6 cm³ | 0.26 mm | 3.7 mm |
-| 44 photos, with photo color | Low | 13 min 45 s | 44 of 44 | yes | 335.0 cm³ | 0.21 mm | 0.6 mm |
+| Input | Level | Time | Placed | Closed | Shape error, middle value | Shape error, 90% under |
+|---|---|---|---|---|---|---|
+| **Real:** bronze axe, 54 photos | Preview | 2 min 51 s | 54 of 54 | yes | 0.7 mm | 4.7 mm |
+| **Real:** Buddha head, 67 photos | Preview | 2 min 22 s | 59 of 60 | yes | no reference | |
+AXELOW
+| Computer-made rock, 48 photos | Preview | 4 min 12 s | 48 of 48 | yes | 0.22 mm | 0.9 mm |
+| Computer-made rock, 24 s video | Preview | 4 min 22 s | 54 of 54 | yes | 0.22 mm | 0.6 mm |
 
-The two Preview rows' shapes were measured again on the same points after the last
-geometry change. Low ran before its surface got finer, so its next numbers should be a
-little better. The video's volume is 6% too large: its frames never saw under one
-overhang, and that hollow was filled down to the table. Away from the lowest 8 mm, 90% of
-the surface is within 0.8 mm there too.
+- **The axe** is about 110 mm long. It was compared with the model its photographers made in PhotoScan and scaled with an 80 mm bar, after the best fit of position and scale. So this is an error in shape, not in size. The large errors are in the open socket, which the app closes over, and in white specks of background along the edges.
+- **The rock** is 93.8 × 81.8 × 95.8 mm and 338.2 cm³. Both models came out at 345 cm³, 2% too large, given only the height.
+- The real photos are the bundled examples, 1920 px on the long side.
+- WebGPU was run once on an emulated card with ten small photos, to check that the path works.
 
-WebGPU was run once on an emulated card with ten small photos, to check that the
-path works: 10 of 10 placed.
+**What the real photos changed.** The first version passed on the rock and failed on both
+real sets: 21 and 18 of 32 photos placed, and models full of background. Three fixes: many
+more photos placed at each level, depth kept only when two other photos agree, and a table
+search that doesn't depend on luck when the table is a small part of the picture.
+
+**No real video yet.** Clearly licensed ones exist, and the build machine could not
+download from their sites. Best first: TIP3D version 1 on Zenodo (10.5281/zenodo.20037904,
+CC BY 4.0), 360° videos of small parts with a laser scan of each, so errors can be
+measured. Then uCO3D (CC BY 4.0), phone videos around everyday objects.
 
 Checked by hand in the same browser: a file that isn't a photo, photos with nothing on
 them, stopping and starting again, deleting a scan, opening offline, a GitHub Pages style
 address without the headers for threads, and writing all five file types.
 
-**Not tested yet:** real photos, a real graphics card, Windows, Safari, a phone, Medium
+**Not tested yet:** a real video, a real graphics card, Windows, Safari, a phone, Medium
 and above, and whether a slicer likes the files. Nobody but its builder has used it.
 
 ## 9. What is left, in order
 
 Each step ends with a check that a person or a session can run.
 
-1. **Real photos on a real laptop.** Three objects: one easy (rough stone or wood), one with thin parts, one plain. Two laptops: a Mac with Apple silicon, a Windows laptop with Intel graphics. Write down time, photos placed, and size error against calipers for each level. *Check:* a table in this file, and Medium under 10 minutes on both.
+1. **A real laptop, and a real video.** Three objects: one easy (rough stone or wood), one with thin parts, one plain. Two laptops: a Mac with Apple silicon, a Windows laptop with Intel graphics. Write down time, photos placed, and size error against calipers for each level. *Check:* a table in this file, and Medium under 10 minutes on both.
 2. **Tune the five levels** from that table. *Check:* each level is visibly better than the one before, and Preview is the fastest by far.
 3. **HEIC photos in Chrome.** Safari opens them, Chrome does not. Today the app explains it. A decoder in WebAssembly would remove the most likely stumble for iPhone users. Choose a maintained one, check its license, load it only when a HEIC file arrives. *Check:* a folder straight from an iPhone works in Chrome on Windows.
 4. **Class trial.** Two students, no help, one object each. Note every pause. *Check:* both export a sized 3MF.
