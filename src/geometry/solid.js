@@ -280,7 +280,10 @@ export function dropCrumbs(mesh, share = 0.03) {
   return { pos: Float64Array.from(P), idx: Uint32Array.from(T), ...(C ? { col: Uint8Array.from(C) } : {}) }
 }
 
-/** Size, volume, and whether every edge joins exactly two faces the right way round. */
+/**
+ * Size, volume, and whether the surface is closed: every edge has as many faces on one side
+ * as on the other. That is two, or four where the solid touches itself along an edge.
+ */
 export function inspect(mesh) {
   const { pos, idx } = mesh
   const min = [Infinity, Infinity, Infinity]
@@ -292,7 +295,7 @@ export function inspect(mesh) {
   }
   const n = pos.length / 3
   // Each edge as one number, sorted, so two million triangles take about a second.
-  // Even values run low to high, odd ones back: a closed edge is one of each.
+  // Even values run low to high, odd ones back: a closed edge has as many of each.
   const edges = new Float64Array(idx.length)
   let six = 0
   for (let t = 0; t < idx.length; t += 3) {
@@ -320,7 +323,7 @@ export function inspect(mesh) {
       else back++
       i++
     }
-    if (there !== 1 || back !== 1) open++
+    if (there !== back) open++
   }
   return {
     min,

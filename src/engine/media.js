@@ -9,8 +9,9 @@ const VIDEO = /\.(mp4|mov|m4v|webm|mkv|avi)$/i
 export const isPhoto = (f) => f.type.startsWith('image/') || IMAGE.test(f.name)
 export const isVideo = (f) => f.type.startsWith('video/') || VIDEO.test(f.name)
 
-/** One photo's thumbnail and sharpness, or null when this browser can't open it. */
-export async function readPhoto(file) {
+/** One photo's thumbnail and sharpness, or null when this browser can't open it. `turns`:
+ *  quarter turns that put the thumbnail upright, for pictures that don't say so themselves. */
+export async function readPhoto(file, turns = 0) {
   let bitmap
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
@@ -25,8 +26,12 @@ export async function readPhoto(file) {
   ctx.drawImage(bitmap, 0, 0, w, h)
   bitmap.close()
   const sharpness = laplacianVariance(lumaOf(ctx.getImageData(0, 0, w, h).data, w, h), w, h)
-  const small = new OffscreenCanvas(Math.max(1, Math.round((w * THUMB) / 640)), Math.max(1, Math.round((h * THUMB) / 640)))
-  small.getContext('2d').drawImage(canvas, 0, 0, small.width, small.height)
+  const [tw, th] = [w, h].map((v) => Math.max(1, Math.round((v * THUMB) / 640)))
+  const small = turns % 2 ? new OffscreenCanvas(th, tw) : new OffscreenCanvas(tw, th)
+  const pen = small.getContext('2d')
+  pen.translate(small.width / 2, small.height / 2)
+  pen.rotate((turns * Math.PI) / 2)
+  pen.drawImage(canvas, -tw / 2, -th / 2, tw, th)
   return { width, height, sharpness, thumb: await small.convertToBlob({ type: 'image/jpeg', quality: 0.75 }) }
 }
 
@@ -63,15 +68,16 @@ export async function readVideo(file, { most = 480, onProgress, cancelled } = {}
   }
 }
 
-/** The chosen moments of a video as image files, in order. */
-export async function extractFrames(file, times, { maxDim = 0, onProgress, cancelled } = {}) {
+/** The chosen moments of a video as image files, in order. `times` in seconds, or shares of
+ *  its length with `shares: true`. */
+export async function extractFrames(file, times, { shares = false, maxDim = 0, onProgress, cancelled } = {}) {
   const source = await open(file, { probeRate: false })
   const stem = file.name.replace(/\.[^.]+$/, '')
   const out = []
   try {
     for (const [i, t] of times.entries()) {
       if (cancelled?.()) throw new ScanError('cancelled')
-      await source.seek(t)
+      await source.seek(shares ? t * source.duration : t)
       const { blob } = await source.encode({ maxDim, quality: 0.94 })
       out.push(new File([blob], `${stem}_${String(i).padStart(4, '0')}.jpg`, { type: 'image/jpeg' }))
       onProgress?.((i + 1) / times.length)

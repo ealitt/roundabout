@@ -9,6 +9,9 @@ export const STAGES = [
   { id: 'color', label: 'Adding color', steps: { texture: 1 }, share: 7 },
 ]
 
+/** The steps a build goes through. LiDAR depth alone needs no photo matching. */
+export const stagesFor = (level, depthOnly) => STAGES.filter((s) => (s.id !== 'color' || (level.texture && !depthOnly)) && (!depthOnly || ['open', 'depth', 'surface'].includes(s.id)))
+
 /** Turns the engine's steps into one bar that only moves forward. */
 export function progressMeter(report, stages = STAGES) {
   const total = stages.reduce((n, s) => n + s.share, 0)

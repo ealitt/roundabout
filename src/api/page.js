@@ -58,13 +58,15 @@ const api = {
   plan: (quality) => {
     needScan()
     const p = store.planFor(app.scan, quality ?? app.scan.quality)
-    const used = p.filter((x) => x.use).length
+    const alone = store.depthOnly(app.scan)
+    const used = alone ? app.scan.lidar.frames.length : p.filter((x) => x.use).length
     return {
       quality: quality ?? app.scan.quality,
+      ...(app.scan.lidar && { from: alone ? 'lidar' : 'photos', recordedWith: app.scan.lidar.app }),
       used,
       blurry: p.filter((x) => x.reason === 'Blurry').length,
       total: p.length,
-      enough: used >= FEW_PHOTOS,
+      enough: alone || used >= FEW_PHOTOS,
       items: p.map(({ key, name, t, use, reason }) => ({ key, name, seconds: t, use, reason })),
     }
   },
@@ -75,10 +77,15 @@ const api = {
   },
 
   /** Starts a build and returns at once. Follow it with status(). */
-  build: ({ quality, removeTable, flatBase } = {}) => {
+  build: ({ quality, removeTable, flatBase, from } = {}) => {
     needScan()
     if (app.screen === 'building') throw new Error('A build is already running. Wait for status().state to change, or call cancel().')
     if (quality !== undefined) store.setQuality(quality)
+    if (from !== undefined) {
+      if (!app.scan.lidar) throw new Error('This scan has no LiDAR depth, so `from` does not apply.')
+      if (!['lidar', 'photos'].includes(from)) throw new Error("from must be 'lidar' (depth alone, seconds) or 'photos' (fine detail, sized by LiDAR)")
+      store.setOption('from', from)
+    }
     if (removeTable !== undefined) store.setOption('removeTable', removeTable)
     if (flatBase !== undefined) store.setOption('flatBase', flatBase)
     if (store.usedCount.value < 3) throw new Error('At least 3 photos are needed, and 30 or more work best.')
@@ -108,6 +115,7 @@ const api = {
     if (share < 0.9) advice.push(`Only ${stats.placed} of ${stats.photos} photos were placed. Take photos with more overlap before trying a higher quality.`)
     if (app.scan.options.removeTable && !stats.isolated) advice.push('The table was not removed. Crop the model from the bottom.')
     if (!r.check?.closed) advice.push('The surface is not closed. Build again with flatBase, or repair it in the slicer.')
+    if (stats.lidar === 'no match') advice.push('The photos did not line up with the LiDAR positions, so LiDAR set no size here.')
     if (r.units !== 'mm') advice.push('No real size is set. Ask the person for one measured length, then call setSize. Do not guess it.')
     if (!advice.length) advice.push('Ready to export.')
     return {
@@ -122,6 +130,8 @@ const api = {
       openEdges: r.check?.openEdges ?? null,
       tableRemoved: !!stats.isolated,
       units: r.units,
+      sizedBy: r.units !== 'mm' ? null : model.edits.byHand || !stats.lidar || stats.lidar === 'no match' ? 'person' : 'lidar',
+      ...(stats.filled && { pointsFilledByLidar: stats.filled }),
       size: r.check?.size.map((v) => Math.round(v * 1000) / 1000) ?? null,
       volume: r.check ? Math.round(r.check.volume * 1000) / 1000 : null,
       advice,

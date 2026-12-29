@@ -102,11 +102,11 @@ export async function call(name, ...args) {
   return r.ok
 }
 
-export async function addMedia(paths, isVideo) {
+export async function addMedia(paths, label) {
   const { page } = await app()
   // Start on the first screen, so the files make a new scan.
   if (await page.locator('button:has-text("All scans")').count()) await page.click('button:has-text("All scans")')
-  await page.setInputFiles(`input[aria-label="${isVideo ? 'Choose a video' : 'Choose photos'}"]`, paths, { timeout: 120_000 })
+  await page.setInputFiles(`input[aria-label="${label}"]`, paths, { timeout: 120_000 })
 }
 
 export async function picture() {

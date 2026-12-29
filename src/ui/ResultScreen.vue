@@ -216,7 +216,10 @@ const example = computed(() => getExample(app.scan?.example))
       <section class="stack tight">
         <h2>{{ level.label }} model</h2>
         <dl class="small num facts">
-          <div><dt>Photos placed</dt><dd>{{ stats.placed }} of {{ stats.photos }}</dd></div>
+          <div v-if="stats.lidar === 'only'"><dt>Depth pictures</dt><dd>{{ stats.photos }}</dd></div>
+          <div v-else><dt>Photos placed</dt><dd>{{ stats.placed }} of {{ stats.photos }}</dd></div>
+          <div v-if="stats.lidar"><dt>Size</dt><dd>{{ model.edits.byHand && edits.version >= 0 ? 'Set by you' : stats.lidar === 'no match' ? 'LiDAR didn’t match' : 'From LiDAR' }}</dd></div>
+          <div v-if="stats.filled"><dt>Filled in by LiDAR</dt><dd>{{ stats.filled.toLocaleString() }} points</dd></div>
           <div><dt>Triangles</dt><dd>{{ stats.triangles.toLocaleString() }}</dd></div>
           <div><dt>Time</dt><dd>{{ stats.seconds >= 60 ? `${Math.floor(stats.seconds / 60)} min ${stats.seconds % 60} s` : `${stats.seconds} s` }}</dd></div>
         </dl>

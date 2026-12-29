@@ -8,6 +8,7 @@ const over = ref(false)
 const photos = ref(null)
 const video = ref(null)
 const camera = ref(null)
+const lidar = ref(null)
 const removing = ref(null)
 const onPhone = matchMedia('(pointer: coarse)').matches
 
@@ -25,7 +26,7 @@ async function filesFrom(data) {
   if (!entries.some((e) => e.isDirectory)) return [...data.files]
   const out = []
   const walk = async (entry) => {
-    if (entry.isFile) out.push(await new Promise((ok, no) => entry.file(ok, no)))
+    if (entry.isFile) out.push(Object.assign(await new Promise((ok, no) => entry.file(ok, no)), { path: entry.fullPath }))
     else {
       const reader = entry.createReader()
       for (;;) {
@@ -57,11 +58,13 @@ const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', 
           <button class="button main" @click="photos.click()">Choose photos</button>
           <button class="button" @click="video.click()">Choose a video</button>
           <button v-if="onPhone" class="button" @click="camera.click()">Record a video</button>
+          <button class="button" @click="lidar.click()">Choose a LiDAR scan</button>
         </div>
         <p class="small soft">30 to 80 photos, or one slow video of about a minute</p>
       </div>
       <input ref="photos" class="sr" type="file" accept="image/*" multiple tabindex="-1" aria-label="Choose photos" @change="pick" />
       <input ref="video" class="sr" type="file" accept="video/*" tabindex="-1" aria-label="Choose a video" @change="pick" />
+      <input ref="lidar" class="sr" type="file" accept=".zip,application/zip" tabindex="-1" aria-label="Choose a LiDAR scan" @change="pick" />
       <input ref="camera" class="sr" type="file" accept="video/*" capture="environment" tabindex="-1" aria-label="Record a video" @change="pick" />
     </section>
 
@@ -119,6 +122,17 @@ const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', 
           <p class="small soft">A cutting mat or newspaper helps. Avoid shiny, clear and plain white things.</p>
         </li>
       </ol>
+      <details class="how">
+        <summary>Scan with an iPhone Pro’s LiDAR</summary>
+        <p>Safari doesn’t let web pages use LiDAR. A free scanning app saves the scan, and this app does the rest.</p>
+        <ol class="steps">
+          <li>Install 3d Scanner App or Stray Scanner from the App Store. Both are free and made by others.</li>
+          <li>Walk slowly around the object, about 1 meter away, and look at it from above too.</li>
+          <li>In 3d Scanner App, share the scan as All Data. In Stray Scanner, share the recording’s folder as a zip file.</li>
+          <li>Come back here and choose that file.</li>
+        </ol>
+        <p class="soft">The model comes out at its real size. LiDAR sees details down to about 1 centimeter, so it suits things larger than a shoebox. For small things, build from the photos in the same scan and let LiDAR set the size.</p>
+      </details>
     </section>
   </div>
 </template>
@@ -152,6 +166,12 @@ progress { width: min(100%, 320px); height: 8px; accent-color: var(--mat); }
 .sure { padding: var(--s1); }
 .tips ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s5); }
 .tips li { display: grid; gap: var(--s1); }
+.how { border-top: 1px solid var(--line); max-width: 68ch; }
+.how summary { min-height: var(--target); display: flex; align-items: center; gap: var(--s4); cursor: pointer; font-weight: 600; }
+.how summary::after { content: '+'; margin-left: auto; font-size: 1.25rem; color: var(--soft); }
+.how[open] summary::after { content: '\2212'; }
+.tips .steps { display: grid; grid-template-columns: 1fr; gap: var(--s2); margin: var(--s3) 0; padding-left: 1.4em; list-style: decimal; }
+.tips .steps li { display: list-item; }
 .tips svg { width: 96px; height: 64px; margin-bottom: var(--s2); fill: none; stroke: var(--mat); stroke-width: 1.6; stroke-linejoin: round; }
 .tips .obj { fill: var(--mark); fill-opacity: 0.5; stroke: var(--mark); }
 .tips .dot { fill: var(--mat); stroke: none; }

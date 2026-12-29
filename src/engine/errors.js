@@ -10,6 +10,10 @@ export const PROBLEMS = {
     title: 'This video can’t be opened here',
     body: 'Try an MP4 recorded as H.264. On an iPhone: Settings, Camera, Formats, Most Compatible.',
   },
+  'bad-recording': {
+    title: 'This LiDAR scan can’t be opened here',
+    body: 'Export it as All Data from 3d Scanner App, or share the whole recording from Stray Scanner, and add the zip file or the folder.',
+  },
   'no-features': {
     title: 'There isn’t enough detail to follow',
     body: 'Shiny, clear and plain surfaces give nothing to track. Add removable matte spray, tape marks or a patterned mat under the object, then take new photos.',

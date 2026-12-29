@@ -3,6 +3,7 @@
 #![allow(clippy::too_many_arguments, clippy::missing_safety_doc)]
 
 pub mod depth;
+pub mod fuse;
 pub mod matching;
 
 #[no_mangle]

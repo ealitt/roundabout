@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // MCP server for Roundabout: photos or a video in, a print-ready model out.
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { zipSync } from 'fflate'
 import { z } from 'zod'
 import { addMedia, app, call, close, picture } from './app.mjs'
 
@@ -16,7 +17,7 @@ const natural = new Intl.Collator('en', { numeric: true })
 const server = new McpServer(
   { name: 'roundabout', version: '0.1.0' },
   {
-    instructions: `Roundabout turns photos or a video of one small object into a 3D model on this computer. Order: create_scan, plan_scan, run_scan at preview, get_status until ready, get_report, look at view_model. Go higher only when at least 90% of the photos were placed. Before a print file, ask the person for one measured length and call set_size; never guess it. Report the numbers get_report gives, not an impression.`,
+    instructions: `Roundabout turns photos, a video or an iPhone LiDAR scan of one object into a 3D model on this computer. Order: create_scan, plan_scan, run_scan at preview, get_status until ready, get_report, look at view_model. Go higher only when at least 90% of the photos were placed. Before a print file, ask the person for one measured length and call set_size; never guess it. A LiDAR scan already has its real size (sizedBy: lidar). Report the numbers get_report gives, not an impression.`,
   },
 )
 
@@ -34,6 +35,19 @@ const READ = { readOnlyHint: true, openWorldHint: false }
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 
 const full = (p) => (p.startsWith('~') ? join(homedir(), p.slice(1)) : isAbsolute(p) ? p : resolve(p))
+/** A LiDAR recording: a zip file, or a folder as 3d Scanner App or Stray Scanner wrote it. */
+async function recording(paths) {
+  if (paths.length !== 1) return null
+  const p = full(paths[0])
+  if (/\.zip$/i.test(p)) return p
+  const names = await readdir(p, { recursive: true }).catch(() => [])
+  if (!names.some((f) => /(^|[\\/])(odometry\.csv|depth_\d+\.png)$/i.test(f))) return null
+  const files = {}
+  for (const f of names) if (/\.(json|csv|png|jpe?g|mp4|mov)$/i.test(f)) files[f.replaceAll('\\', '/')] = [await readFile(join(p, f)), { level: 0 }]
+  const out = join(await mkdtemp(join(tmpdir(), 'roundabout-')), 'scan.zip')
+  await writeFile(out, zipSync(files))
+  return out
+}
 async function gather(paths) {
   const out = []
   for (const p of paths.map(full)) {
@@ -70,16 +84,18 @@ tool('check_device', 'Which graphics card the browser can use. gpu null or gpu.s
 tool('list_scans', 'Scans saved on this computer, newest first, with the models each one has.', {}, READ, () => call('listScans'))
 tool(
   'create_scan',
-  'Start a scan from photos or one video of a single small object. Pass files or a folder. Reads every file once, so it can take a minute.',
-  { paths: z.array(z.string()).min(1).describe('Photo files, one folder of photos, or one video file') },
+  'Start a scan from photos, one video, or an iPhone LiDAR recording of a single object. Pass files, a folder, or the zip file a scanning app shared (3d Scanner App "All Data", or a Stray Scanner recording). Reads every file once, so it can take a minute.',
+  { paths: z.array(z.string()).min(1).describe('Photo files, one folder of photos, one video file, or one LiDAR recording (folder or .zip)') },
   WRITE,
   async ({ paths }) => {
-    const { files, isVideo } = await gather(paths)
-    await addMedia(files, isVideo)
+    const scan = await recording(paths)
+    const { files, isVideo } = scan ? { files: [scan] } : await gather(paths)
+    await addMedia(files, scan ? 'Choose a LiDAR scan' : isVideo ? 'Choose a video' : 'Choose photos')
     await pause(300)
     const s = await settle(240, ['reading'])
     if (s.problem) throw new Error(`${s.problem.title}. ${s.problem.whatToDo}`)
     const { items, ...plan } = await call('plan')
+    if (plan.from) return { scan: s.scan, plan, note: 'A LiDAR scan. run_scan with from "lidar" takes seconds and gives the real size. from "photos" gives finer detail and takes as long as a photo scan.' }
     return { scan: s.scan, files: files.length, plan, note: plan.enough ? 'Run a preview next.' : 'Under 20 usable photos: expect holes. Ask for more photos if you can.' }
   },
 )
@@ -111,6 +127,7 @@ tool(
   'Start building the current scan and return at once. Use preview first. Then poll get_status.',
   {
     quality: QUALITY.default('preview'),
+    from: z.enum(['lidar', 'photos']).optional().describe('Only for LiDAR recordings. lidar: depth alone, ready in seconds, details of about 1 cm. photos: fine detail, with the size and the gaps from LiDAR'),
     removeTable: z.boolean().optional().describe('Keep only the object in the middle (default true)'),
     flatBase: z.boolean().optional().describe('Close the underside flat, for printing (default true)'),
   },

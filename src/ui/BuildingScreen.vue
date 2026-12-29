@@ -1,19 +1,20 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import OrbitRing from './OrbitRing.vue'
-import { STAGES } from '../engine/stages.js'
+import { stagesFor } from '../engine/stages.js'
 import { getQuality } from '../engine/quality.js'
-import { app, live, plan, stopBuild } from '../store/app.js'
+import { app, depthOnly, live, plan, stopBuild, usedCount } from '../store/app.js'
 import { NO_VIEW, openView } from './sceneView.js'
 
 const host = ref(null)
 const view = shallowRef(null)
 const blind = ref(false)
 const level = computed(() => getQuality(app.scan.quality))
-const stages = computed(() => STAGES.filter((s) => s.id !== 'color' || level.value.texture))
+const stages = computed(() => stagesFor(level.value, depthOnly(app.scan)))
 const now = computed(() => stages.value.findIndex((s) => s.id === app.progress?.stage))
 const percent = computed(() => Math.min(99, Math.floor((app.progress?.fraction ?? 0) * 100)))
 const used = computed(() => plan.value.filter((p) => p.use))
+const alone = depthOnly(app.scan)
 const stopping = ref(false)
 const clock = ref('')
 let timer
@@ -41,10 +42,10 @@ const stop = () => {
   <div class="panes">
     <div ref="host" class="stage" role="img" aria-label="Points found so far, with a marker for each photo's position">
       <p v-if="blind" class="wait soft"><span class="tell">{{ NO_VIEW }}</span></p>
-      <p v-else-if="!live" class="wait soft">Your object appears here once the photos are matched.</p>
+      <p v-else-if="!live" class="wait soft">{{ alone ? 'Your object appears here once the depth is merged.' : 'Your object appears here once the photos are matched.' }}</p>
     </div>
     <aside class="side stack loose">
-      <OrbitRing :items="used" :placed="live?.placed ?? 0" :label="`${live?.placed ?? 0} of ${used.length} photos placed`" class="ring">
+      <OrbitRing :items="used" :placed="live?.placed ?? 0" :label="alone ? `${usedCount} depth pictures` : `${live?.placed ?? 0} of ${used.length} photos placed`" class="ring">
         <strong class="count num">{{ percent }}%</strong><span class="small soft num">{{ clock }}</span>
       </OrbitRing>
       <h2 class="sr" aria-live="polite">{{ stages[now]?.label }}</h2>

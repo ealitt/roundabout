@@ -12,6 +12,7 @@
 // step         keep every n-th depth pixel when merging
 // mesh         detail of the surface: one more step means cells half as wide and about four
 //              times the triangles (6 is near 30,000 for a compact object, 9 near 2 million)
+// cells        LiDAR depth alone: cells along each side of the volume it is merged into
 // texture      photo texture card, or null for colors stored on the mesh points
 const AGREE = { minConsistent: 2 }
 
@@ -28,6 +29,7 @@ export const QUALITY_LEVELS = [
     depth: { ...AGREE, maxDim: 400, maxSources: 4, iterations: 3, method: 'fast' },
     step: 1,
     mesh: 6,
+    cells: 128,
     texture: null,
   },
   {
@@ -42,6 +44,7 @@ export const QUALITY_LEVELS = [
     depth: { ...AGREE, maxDim: 560, maxSources: 5, iterations: 3, method: 'fast' },
     step: 1,
     mesh: 7,
+    cells: 160,
     texture: 'low',
   },
   {
@@ -56,6 +59,7 @@ export const QUALITY_LEVELS = [
     depth: { ...AGREE, maxDim: 800, maxSources: 7, iterations: 4, method: 'auto' },
     step: 1,
     mesh: 7,
+    cells: 224,
     texture: 'medium',
   },
   {
@@ -70,6 +74,7 @@ export const QUALITY_LEVELS = [
     depth: { ...AGREE, maxDim: 1280, maxSources: 8, iterations: 5, method: 'auto' },
     step: 1,
     mesh: 8,
+    cells: 256,
     texture: 'high',
   },
   {
@@ -84,6 +89,7 @@ export const QUALITY_LEVELS = [
     depth: { ...AGREE, maxDim: 2000, maxSources: 10, iterations: 5, method: 'full' },
     step: 1,
     mesh: 9,
+    cells: 320,
     texture: 'high',
   },
 ]

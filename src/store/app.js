@@ -4,6 +4,8 @@ import { computed, markRaw, reactive, shallowRef } from 'vue'
 import { DEFAULT_QUALITY, FEW_PHOTOS, QUALITY_LEVELS, getQuality, spread } from '../engine/quality.js'
 import { extractFrames, isPhoto, isVideo, readPhoto, readVideo } from '../engine/media.js'
 import { pickFrames, pickPhotos } from '../engine/pick.js'
+import { readRecording, recordingKind, unpack } from '../lidar/recording.js'
+import { asCamera } from '../lidar/pose.js'
 import { PROBLEMS, ScanError, toScanError } from '../engine/errors.js'
 import { finished, NO_EDITS, quarterTurn, turnedBounds } from '../geometry/model.js'
 import * as db from './db.js'
@@ -12,7 +14,7 @@ import { EXAMPLES, exampleUrl, getExample } from '../examples.js'
 export const app = reactive({
   screen: 'add', // add · setup · building · result
   scans: [],
-  scan: null, // { id, name, createdAt, kind, items, video?, quality, options, builds }
+  scan: null, // { id, name, createdAt, kind, items, video?, lidar?, quality, options, builds }
   reading: null, // { label, fraction }
   progress: null, // { stage, fraction }
   problem: null, // { title, body }
@@ -37,6 +39,8 @@ export const problemFrom = (err) => {
 
 // ── What will be used ───────────────────────────────────────────────────────
 
+export const depthOnly = (scan) => scan?.kind === 'lidar' && scan.options.from !== 'photos'
+
 /** The frames or photos a build at this level uses, with the ones left out and why. */
 export function planFor(scan, qualityId = scan.quality) {
   const level = getQuality(qualityId)
@@ -47,13 +51,15 @@ export function planFor(scan, qualityId = scan.quality) {
       return { key, t: p.t, sharp: p.sharp, use: chosen(key, p.use), reason: p.use ? '' : 'Blurry' }
     })
   }
+  // Depth alone uses every depth picture; the photos only lend it their color.
+  if (depthOnly(scan)) return scan.items.map((i) => ({ key: i.key, name: i.name, sharp: i.sharp, use: true, reason: '' }))
   const items = scan.items.map((i) => ({ key: i.key, name: i.name, sharp: i.sharp, use: chosen(i.key, i.ok), reason: i.ok ? '' : 'Blurry' }))
   const used = items.filter((i) => i.use)
   const keep = new Set(spread(used, level.frames).map((i) => i.key))
   return items.map((i) => (i.use && !keep.has(i.key) ? { ...i, use: false, spare: true, reason: `Not needed at ${level.label}` } : i))
 }
 export const plan = computed(() => (app.scan ? planFor(app.scan) : []))
-export const usedCount = computed(() => plan.value.filter((p) => p.use).length)
+export const usedCount = computed(() => (depthOnly(app.scan) ? app.scan.lidar.frames.length : plan.value.filter((p) => p.use).length))
 export const tooFew = computed(() => usedCount.value < FEW_PHOTOS)
 
 // ── Scans ───────────────────────────────────────────────────────────────────
@@ -94,7 +100,21 @@ function freshScan(name, kind) {
 /** Take in photos or one video. Photos added later join the open scan. */
 export async function addFiles(list, { into = null } = {}) {
   app.problem = null
-  const files = [...list]
+  let files = [...list]
+  if (!into && files.some((f) => /\.(zip|json|csv)$/i.test(f.name))) {
+    app.reading = { label: 'Opening your LiDAR scan', fraction: 0 }
+    try {
+      files = await unpack(files)
+      if (recordingKind(files)) return await addRecording(files)
+      // A zip with nothing but photos in it is a set of photos.
+      if (!files.some((f) => isPhoto(f) || isVideo(f))) throw new ScanError('bad-recording')
+    } catch (err) {
+      app.problem = problemFrom(err instanceof ScanError ? err : new ScanError('bad-recording', err?.message))
+      return null
+    } finally {
+      app.reading = null
+    }
+  }
   const videos = files.filter(isVideo)
   const photos = files.filter((f) => !isVideo(f) && isPhoto(f)).sort((a, b) => byName.compare(a.name, b.name))
   try {
@@ -178,6 +198,56 @@ export async function addExample(id) {
   }
 }
 
+const showOpening = (from, to) => (f) => (app.reading = { label: 'Opening your LiDAR scan', fraction: from + (to - from) * f })
+
+async function addRecording(files) {
+  const rec = await readRecording(files, { onProgress: showOpening(0, 0.5) })
+  if (!rec) throw new ScanError('bad-recording')
+  if (rec.video) {
+    const pictures = await extractFrames(rec.video, rec.photos.map((p) => p.share), { shares: true, onProgress: showOpening(0.5, 0.8) })
+    rec.photos.forEach((p, i) => (p.file = pictures[i]))
+  }
+  return addLidarScan(rec)
+}
+
+// A phone held upright still writes its pictures sideways: turn them by where up is.
+const quarterTurns = ({ R }) => {
+  const [x, y] = [R[0][1], R[1][1]]
+  return Math.abs(x) > Math.abs(y) ? (x > 0 ? 3 : 1) : y > 0 ? 2 : 0
+}
+
+/** Keep a LiDAR scan, from a recording or a live one. `rec` as readRecording() gives it. */
+export async function addLidarScan(rec, name = '') {
+  const scan = freshScan(name || `LiDAR scan, ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`, 'lidar')
+  scan.options.from = 'lidar'
+  const keys = new Map()
+  for (const [i, p] of rec.photos.entries()) {
+    const r = await readPhoto(p.file, quarterTurns(p))
+    if (!r) continue
+    const key = `p${i}`
+    await db.saveMedia(`${scan.id}/${key}`, p.file)
+    await db.saveMedia(`${scan.id}/${key}/thumb`, r.thumb)
+    keepThumb(key, r.thumb)
+    keys.set(p.id, key)
+    scan.items.push({ key, name: `${p.id}.jpg`, width: r.width, height: r.height, sharpness: r.sharpness, pose: { R: p.R, t: p.t } })
+    showOpening(0.8, 1)((i + 1) / rec.photos.length)
+  }
+  if (!scan.items.length) throw new ScanError('bad-recording')
+  pickPhotos(scan.items.map((i) => i.sharpness)).forEach((p, i) => Object.assign(scan.items[i], { sharp: p.sharp, ok: p.use }))
+  const { width, height, frames } = rec
+  const size = width * height
+  const depth = new Uint16Array(size * frames.length)
+  const conf = frames.every((f) => f.conf) ? new Uint8Array(size * frames.length) : null
+  frames.forEach((f, i) => {
+    depth.set(f.depth, i * size)
+    conf?.set(f.conf, i * size)
+  })
+  await db.saveMedia(`${scan.id}/lidar`, { depth, conf })
+  scan.lidar = { app: rec.app, width, height, frames: frames.map((f) => ({ R: f.R, t: f.t, K: [...f.K], photo: keys.get(f.id) ?? null })) }
+  await open(scan, scan.items[Math.floor(scan.items.length / 2)].key)
+  return scan.id
+}
+
 async function addVideo(file) {
   app.reading = { label: 'Looking through your video', fraction: 0 }
   const info = await readVideo(file, { onProgress: (f) => (app.reading = { label: 'Looking through your video', fraction: f }) })
@@ -258,7 +328,7 @@ export function setQuality(id) {
   persist()
 }
 export function setOption(key, value) {
-  app.scan.options[key] = !!value
+  app.scan.options[key] = key === 'from' ? value : !!value
   persist()
 }
 export function toggleItem(key) {
@@ -270,10 +340,13 @@ export function toggleItem(key) {
 
 // ── Building ────────────────────────────────────────────────────────────────
 
+// Depth alone takes seconds, so its times are kept apart.
+const timeKey = (scan, level) => (depthOnly(scan) ? `lidar-${level}` : level)
+
 /** How long this level took on this device before, in seconds, or null. */
 export function lastTime(qualityId) {
   const times = JSON.parse(localStorage.getItem('roundabout.times') ?? '{}')
-  return times[qualityId] ?? null
+  return times[timeKey(app.scan, qualityId)] ?? null
 }
 function noteTime(qualityId, seconds) {
   try {
@@ -305,8 +378,17 @@ export async function build() {
               const blob = await db.readMedia(`${scan.id}/${c.key}`)
               return new File([blob], `${String(i).padStart(4, '0')}_${c.name}`, { type: blob.type })
             }))
+    const alone = depthOnly(scan)
+    const lidar = scan.lidar && {
+      lidar: plain(scan.lidar),
+      packed: await db.readMedia(`${scan.id}/lidar`),
+      readPhoto: (key) => db.readMedia(`${scan.id}/${key}`),
+      // By the names the files get above.
+      poses: new Map(alone ? [] : chosen.map((c, i) => [`${String(i).padStart(4, '0')}_${c.name}`, asCamera({ ...plain(scan.items.find((x) => x.key === c.key).pose), K: [1] }, c.key, [2, 2])])),
+    }
     const result = await buildModel({
-      source,
+      source: alone ? null : source,
+      lidar,
       level,
       fromVideo: scan.kind === 'video',
       options: plain(scan.options),
@@ -316,7 +398,7 @@ export async function build() {
     const id = newId()
     await db.saveModel(`${scan.id}/${id}`, result).catch(() => (app.saveFailed = true))
     scan.builds.push({ id, quality: level.id, createdAt: Date.now(), stats: { ...result.stats, unplaced: result.stats.unplaced.length } })
-    noteTime(level.id, result.stats.seconds)
+    noteTime(timeKey(scan, level.id), result.stats.seconds)
     current.value = markRaw(result)
     app.buildId = id
     edits.version++
@@ -361,11 +443,13 @@ export function cropModel(crop) {
 /** Set the real size: `length` in the model's own units is `mm` millimeters. */
 export function sizeModel(length, mm) {
   if (!(length > 0) || !(mm > 0)) throw new Error('A size needs two different points and a length above 0')
-  current.value.model.edits.mmPerUnit = mm / length
+  Object.assign(current.value.model.edits, { mmPerUnit: mm / length, byHand: true })
   edited()
 }
 export function resetEdits() {
-  current.value.model.edits = NO_EDITS()
+  const { mmPerUnit, byHand } = current.value.model.edits
+  // A size that LiDAR measured is part of the scan, not an edit.
+  current.value.model.edits = { ...NO_EDITS(), mmPerUnit: byHand ? null : mmPerUnit }
   edited()
 }
 export const bounds = computed(() => (edits.version >= 0 && current.value ? turnedBounds(current.value.model) : null))
