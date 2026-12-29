@@ -71,8 +71,9 @@ async function persist(scan = app.scan) {
 
 export async function loadScans() {
   const scans = await db.allScans().catch(() => [])
+  // The pictures first: the list is drawn once, as soon as it is set.
+  await Promise.all(scans.map(async (s) => keepThumb(`${s.id}/cover`, await db.readMedia(`${s.id}/cover`).catch(() => null))))
   app.scans = scans.sort((a, b) => b.createdAt - a.createdAt)
-  for (const s of app.scans) keepThumb(`${s.id}/cover`, await db.readMedia(`${s.id}/cover`).catch(() => null))
 }
 
 function freshScan(name, kind) {
