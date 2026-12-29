@@ -1,5 +1,5 @@
 # Tests and builds the app on every push to main, then puts it on GitHub Pages.
-# Publishing waits until Pages is on: Settings > Pages > Source: GitHub Actions.
+# Publishes only while the project is public. Pages must be on: Settings > Pages > Source: GitHub Actions.
 name: Pages
 on:
   push:
@@ -25,11 +25,11 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
-      - if: ${{ !github.event.repository.has_pages }}
-        run: echo "::warning title=Built, not published::GitHub Pages is off for this project. Turn it on under Settings > Pages > Source > GitHub Actions, then run this workflow again."
+      - if: ${{ github.event.repository.private }}
+        run: echo "::warning title=Built, not published::This project is private, so it is not published. Make it public, turn on Pages under Settings > Pages > Source > GitHub Actions, then run this workflow again."
   publish:
     needs: build
-    if: ${{ github.event.repository.has_pages }}
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     permissions:
       pages: write
