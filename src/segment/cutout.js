@@ -52,7 +52,7 @@ export async function cutOut({ hint, files, names, first, look, onFraction, canc
   for (const round of [0, 1]) {
     const todo = evenly(prompts.filter((p) => !masks[p.name] && files.has(p.name)), Math.max(0, most - Object.keys(masks).length))
     for (const [i, p] of todo.entries()) {
-      onFraction(start + ((1 - start) * (round + i / todo.length)) / 2, `Outlining photo ${i + 1} of ${todo.length}`)
+      onFraction(start + ((1 - start) * (round + i / todo.length)) / (hint.by === 'auto' ? 1 : 2), `Outlining photo ${i + 1} of ${todo.length}`)
       const m = await outline({ key: p.name, file: files.get(p.name), box: p.box, points: p.points, loose: true })
       guard()
       if (sound(m)) masks[p.name] = m
