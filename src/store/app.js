@@ -12,7 +12,7 @@ import * as db from './db.js'
 import { EXAMPLES, exampleUrl, getExample } from '../examples.js'
 
 export const app = reactive({
-  screen: 'add', // add · setup · building · result
+  screen: 'add', // add · live · setup · building · result
   scans: [],
   scan: null, // { id, name, createdAt, kind, items, video?, lidar?, quality, options, builds }
   reading: null, // { label, fraction }
@@ -39,6 +39,9 @@ export const problemFrom = (err) => {
 
 // ── What will be used ───────────────────────────────────────────────────────
 
+// Frames of a video are only compared with their neighbors, so twice as many cost little, and
+// close neighbors are what keeps a quick or plain video in one piece.
+const VIDEO_SHARE = 2
 export const depthOnly = (scan) => scan?.kind === 'lidar' && scan.options.from !== 'photos'
 
 /** The frames or photos a build at this level uses, with the ones left out and why. */
@@ -46,7 +49,7 @@ export function planFor(scan, qualityId = scan.quality) {
   const level = getQuality(qualityId)
   const chosen = (key, auto) => scan.choices?.[key] ?? auto
   if (scan.kind === 'video') {
-    return pickFrames(scan.video.samples, level.frames).map((p) => {
+    return pickFrames(scan.video.samples, level.frames * VIDEO_SHARE).map((p) => {
       const key = `s${p.index}`
       return { key, t: p.t, sharp: p.sharp, use: chosen(key, p.use), reason: p.use ? '' : 'Blurry' }
     })
@@ -246,6 +249,32 @@ export async function addLidarScan(rec, name = '') {
   scan.lidar = { app: rec.app, width, height, frames: frames.map((f) => ({ R: f.R, t: f.t, K: [...f.K], photo: keys.get(f.id) ?? null })) }
   await open(scan, scan.items[Math.floor(scan.items.length / 2)].key)
   return scan.id
+}
+
+export function openLive() {
+  app.problem = null
+  app.screen = 'live'
+}
+export function leaveLive() {
+  app.screen = 'add'
+}
+/** Save what a live scan saw and build it at once: depth alone takes seconds. */
+export async function finishLive(rec) {
+  app.screen = 'add'
+  if (!rec) {
+    app.problem = { title: 'That scan was too short', body: 'Start again and walk slowly all the way around the object.' }
+    return
+  }
+  app.reading = { label: 'Saving your scan', fraction: 0 }
+  try {
+    await addLidarScan(rec)
+    app.reading = null
+    await build()
+  } catch (err) {
+    app.problem = problemFrom(err)
+  } finally {
+    app.reading = null
+  }
 }
 
 async function addVideo(file) {

@@ -44,7 +44,7 @@ export const QUALITY_LEVELS = [
     depth: { ...AGREE, maxDim: 560, maxSources: 5, iterations: 3, method: 'fast' },
     step: 1,
     mesh: 7,
-    cells: 160,
+    cells: 144,
     texture: 'low',
   },
   {
@@ -59,7 +59,7 @@ export const QUALITY_LEVELS = [
     depth: { ...AGREE, maxDim: 800, maxSources: 7, iterations: 4, method: 'auto' },
     step: 1,
     mesh: 7,
-    cells: 224,
+    cells: 176,
     texture: 'medium',
   },
   {
@@ -74,7 +74,7 @@ export const QUALITY_LEVELS = [
     depth: { ...AGREE, maxDim: 1280, maxSources: 8, iterations: 5, method: 'auto' },
     step: 1,
     mesh: 8,
-    cells: 256,
+    cells: 208,
     texture: 'high',
   },
   {
@@ -89,7 +89,7 @@ export const QUALITY_LEVELS = [
     depth: { ...AGREE, maxDim: 2000, maxSources: 10, iterations: 5, method: 'full' },
     step: 1,
     mesh: 9,
-    cells: 320,
+    cells: 256,
     texture: 'high',
   },
 ]

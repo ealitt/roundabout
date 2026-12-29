@@ -1,0 +1,18 @@
+# Checks that the companion iPhone app still compiles. It is not signed or published here:
+# that takes your own Apple account, in Xcode.
+name: iPhone app
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild -version
+      - run: xcodebuild -project ios/Roundabout.xcodeproj -target Roundabout -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO build

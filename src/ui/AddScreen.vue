@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue'
-import { addExample, addFiles, app, openScan, removeScan, thumbUrl } from '../store/app.js'
+import { live } from '../lidar/live.js'
+import { addExample, addFiles, app, openLive, openScan, removeScan, thumbUrl } from '../store/app.js'
 import { EXAMPLES, exampleUrl } from '../examples.js'
 import PhotoCredit from './PhotoCredit.vue'
 
@@ -55,7 +56,8 @@ const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', 
       <div v-else class="drop" :class="{ over }" @dragover.prevent="over = true" @dragleave="over = false" @drop.prevent="drop">
         <h2>{{ onPhone ? 'Add photos or a video' : 'Drop photos or a video here' }}</h2>
         <div class="row choose">
-          <button class="button main" @click="photos.click()">Choose photos</button>
+          <button v-if="live.ready" class="button main" @click="openLive">Scan with LiDAR</button>
+          <button class="button" :class="{ main: !live.ready }" @click="photos.click()">Choose photos</button>
           <button class="button" @click="video.click()">Choose a video</button>
           <button v-if="onPhone" class="button" @click="camera.click()">Record a video</button>
           <button class="button" @click="lidar.click()">Choose a LiDAR scan</button>
@@ -122,7 +124,7 @@ const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', 
           <p class="small soft">A cutting mat or newspaper helps. Avoid shiny, clear and plain white things.</p>
         </li>
       </ol>
-      <details class="how">
+      <details v-if="!live.ready" class="how">
         <summary>Scan with an iPhone Pro’s LiDAR</summary>
         <p>Safari doesn’t let web pages use LiDAR. A free scanning app saves the scan, and this app does the rest.</p>
         <ol class="steps">

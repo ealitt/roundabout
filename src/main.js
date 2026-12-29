@@ -3,7 +3,9 @@ import './styles/base.css'
 import App from './ui/App.vue'
 import { app } from './store/app.js'
 import { installPageApi } from './api/page.js'
+import { installLive } from './lidar/live.js'
 
+installLive()
 createApp(App).mount('#app')
 installPageApi()
 

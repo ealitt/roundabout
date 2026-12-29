@@ -43,47 +43,66 @@ const open = async (file, options) => {
   }
 }
 
+// A video is looked through at several places at once, each by its own reader. Every seek
+// waits for the decoder, so three readers take about a third of the time.
+const READERS = Math.max(1, Math.min(3, Math.floor((navigator.hardwareConcurrency ?? 4) / 2)))
+
+/** Runs `take(source, i)` for i in 0..count-1, in order within each reader's stretch. */
+async function readTogether(file, count, take, { onProgress, cancelled } = {}) {
+  const readers = Math.min(READERS, Math.ceil(count / 12))
+  let done = 0
+  let failed = null
+  const read = async (n) => {
+    const source = await open(file, { probeRate: false })
+    try {
+      for (let i = Math.floor((n * count) / readers); i < Math.floor(((n + 1) * count) / readers); i++) {
+        if (failed || cancelled?.()) return
+        await take(source, i)
+        onProgress?.(++done / count)
+      }
+    } catch (err) {
+      failed ??= err
+    } finally {
+      source.close()
+    }
+  }
+  await Promise.all(Array.from({ length: readers }, (_, n) => read(n)))
+  if (failed) throw failed instanceof ScanError ? failed : new ScanError('bad-video', failed.message)
+}
+
 /** Looks through a video once: evenly spaced samples with sharpness, movement and a thumbnail. */
 export async function readVideo(file, { most = 480, onProgress, cancelled } = {}) {
-  const source = await open(file, { probeRate: false })
-  try {
-    const { duration, width, height } = source
-    const n = Math.max(12, Math.min(most, Math.round(duration * 10)))
-    const tracker = createMotionTracker()
-    const samples = []
-    for (let i = 0; i < n; i++) {
-      if (cancelled?.()) return null
-      const t = ((i + 0.5) * duration) / n
-      await source.seek(t)
-      const { data, w, h } = source.luma()
-      const s = scoreFrame(data, w, h)
-      const m = tracker.push(s.motion, s.motionW, s.motionH)
-      const { blob } = await source.encode({ maxDim: THUMB, quality: 0.7 })
-      samples.push({ t, sharpness: s.sharpness, travel: m.travel, thumb: blob })
-      onProgress?.((i + 1) / n)
-    }
-    return { duration, width, height, samples }
-  } finally {
-    source.close()
+  const probe = await open(file, { probeRate: false })
+  const { duration, width, height } = probe
+  probe.close()
+  // Enough looks to leave two or more to choose from for each frame a build takes.
+  const n = Math.max(12, Math.min(most, Math.round(duration * 8)))
+  const seen = new Array(n)
+  const take = async (source, i) => {
+    const t = ((i + 0.5) * duration) / n
+    await source.seek(t)
+    const { data, w, h } = source.luma()
+    const { blob } = await source.encode({ maxDim: THUMB, quality: 0.7 })
+    seen[i] = { t, blob, score: scoreFrame(data, w, h) }
   }
+  await readTogether(file, n, take, { onProgress, cancelled })
+  if (cancelled?.()) return null
+  const tracker = createMotionTracker()
+  const samples = seen.map(({ t, blob, score: s }) => ({ t, sharpness: s.sharpness, travel: tracker.push(s.motion, s.motionW, s.motionH).travel, thumb: blob }))
+  return { duration, width, height, samples }
 }
 
 /** The chosen moments of a video as image files, in order. `times` in seconds, or shares of
  *  its length with `shares: true`. */
 export async function extractFrames(file, times, { shares = false, maxDim = 0, onProgress, cancelled } = {}) {
-  const source = await open(file, { probeRate: false })
   const stem = file.name.replace(/\.[^.]+$/, '')
-  const out = []
-  try {
-    for (const [i, t] of times.entries()) {
-      if (cancelled?.()) throw new ScanError('cancelled')
-      await source.seek(shares ? t * source.duration : t)
-      const { blob } = await source.encode({ maxDim, quality: 0.94 })
-      out.push(new File([blob], `${stem}_${String(i).padStart(4, '0')}.jpg`, { type: 'image/jpeg' }))
-      onProgress?.((i + 1) / times.length)
-    }
-  } finally {
-    source.close()
+  const out = new Array(times.length)
+  const take = async (source, i) => {
+    await source.seek(shares ? times[i] * source.duration : times[i])
+    const { blob } = await source.encode({ maxDim, quality: 0.94 })
+    out[i] = new File([blob], `${stem}_${String(i).padStart(4, '0')}.jpg`, { type: 'image/jpeg' })
   }
+  await readTogether(file, times.length, take, { onProgress, cancelled })
+  if (cancelled?.()) throw new ScanError('cancelled')
   return out
 }

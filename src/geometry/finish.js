@@ -1,7 +1,7 @@
 // From the raw cloud to a printable solid: find the table, keep the object, give it a
 // flat closed base. Runs in finish.worker.js; pure, so the tests call it directly.
 import { basis, findTable, footprint, isolateObject, pointGap, sampleNear } from './table.js'
-import { cutPlane, dropCrumbs, place, weld } from './solid.js'
+import { closeHoles, cutPlane, dropCrumbs, inspect, place, thicken, weld } from './solid.js'
 import { median } from './cameras.js'
 
 const IDENTITY = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
@@ -169,11 +169,27 @@ export function lowStrays({ p, col, keep, count, floor, reach, height, cell }) {
   return bad
 }
 
-/** The surface, cut flat at the table and closed. → mesh, upright */
-export function closeObject({ mesh, base }) {
+/**
+ * The surface, cut flat at the table and closed. → mesh, upright; `shell`: large parts were
+ * never seen, so it is a wall of even thickness instead of a full body.
+ */
+export function closeObject({ mesh, base, open = false }) {
   let out = weld({ pos: Float64Array.from(mesh.pos), idx: Uint32Array.from(mesh.idx), col: mesh.col ? toBytes(mesh.col) : null })
+  let shell = false
+  if (open) {
+    // Crumbs first: each one would get its own cap.
+    out = dropCrumbs(out)
+    const { size } = inspect(out)
+    const long = Math.max(...size)
+    out = closeHoles(out, long * 0.6)
+    shell = !inspect(out).closed
+    if (shell) {
+      if (base) out = cutPlane(out, [0, 0, 1], 0, { close: false }).mesh
+      return { ...spreadColor(thicken(dropCrumbs(out), long * 0.02)), shell }
+    }
+  }
   if (base) out = cutPlane(out, [0, 0, 1], 0).mesh
-  return spreadColor(dropCrumbs(out))
+  return { ...spreadColor(dropCrumbs(out)), shell }
 }
 
 // WebSfM paints this where it has no point nearby, as on an underside.

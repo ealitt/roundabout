@@ -238,6 +238,137 @@ export function weld(mesh, eps = 0) {
   return { pos: Float64Array.from(P), idx: Uint32Array.from(T), ...(C ? { col: Uint8Array.from(C) } : {}) }
 }
 
+/**
+ * Close holes: each open rim up to `widest` around gets faces across it, as flat as the rim
+ * allows. The new corners are the rim's own, so nothing that was measured moves.
+ */
+export function closeHoles(mesh, widest = Infinity) {
+  const { pos, idx } = mesh
+  const n = pos.length / 3
+  const net = new Map() // directed edge → how many more run this way than back
+  for (let t = 0; t < idx.length; t += 3) for (let k = 0; k < 3; k++) {
+    const [a, b] = [idx[t + k], idx[t + ((k + 1) % 3)]]
+    const back = net.get(b * n + a)
+    if (back) back === 1 ? net.delete(b * n + a) : net.set(b * n + a, back - 1)
+    else net.set(a * n + b, (net.get(a * n + b) ?? 0) + 1)
+  }
+  if (!net.size) return mesh
+  // The faces that close a rim run along it the other way.
+  const next = new Map()
+  for (const [key, times] of net) {
+    const [a, b] = [Math.floor(key / n), key % n]
+    for (let i = 0; i < times; i++) next.set(b, [...(next.get(b) ?? []), a])
+  }
+  const T = []
+  const at = (i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]
+  const step = (v) => {
+    const out = next.get(v)
+    const to = out?.pop()
+    if (out && !out.length) next.delete(v)
+    return to
+  }
+  const close = (rim) => {
+    if (rim.length < 3) return
+    if (widest < Infinity) {
+      let around = 0
+      rim.forEach((v, i) => (around += Math.hypot(...at(v).map((x, a) => x - pos[rim[(i + 1) % rim.length] * 3 + a]))))
+      if (around > widest) return
+    }
+    if (rim.length === 3) return T.push(...rim)
+    // Newell's normal: the plane that fits the rim best.
+    const m = [0, 0, 0]
+    rim.forEach((v, i) => {
+      const [p, q] = [at(v), at(rim[(i + 1) % rim.length])]
+      for (let a = 0; a < 3; a++) m[a] += (p[(a + 1) % 3] - q[(a + 1) % 3]) * (p[(a + 2) % 3] + q[(a + 2) % 3])
+    })
+    const l = Math.hypot(...m) || 1
+    const w = m.map((v) => v / l)
+    const low = w.map(Math.abs).indexOf(Math.min(...w.map(Math.abs)))
+    const u = [0, 1, 2].map((a) => (a === low ? 1 : 0) - w[low] * w[a])
+    const v = [w[1] * u[2] - w[2] * u[1], w[2] * u[0] - w[0] * u[2], w[0] * u[1] - w[1] * u[0]]
+    const flat = rim.map((i) => {
+      const p = at(i)
+      return new Vector2(p[0] * u[0] + p[1] * u[1] + p[2] * u[2], p[0] * v[0] + p[1] * v[1] + p[2] * v[2])
+    })
+    const faces = ShapeUtils.triangulateShape(flat, [])
+    if (faces.length === rim.length - 2) for (const [a, b, c] of faces) T.push(rim[a], rim[b], rim[c])
+    // A rim that crosses itself when flattened: faces from its first corner always close it.
+    else for (let i = 1; i + 1 < rim.length; i++) T.push(rim[0], rim[i], rim[i + 1])
+  }
+  while (next.size) {
+    // Walk until a corner comes up again, close that round, and go on from there.
+    const path = [next.keys().next().value]
+    const seen = new Map([[path[0], 0]])
+    for (;;) {
+      const to = step(path[path.length - 1])
+      if (to === undefined) break
+      const from = seen.get(to)
+      if (from === undefined) {
+        seen.set(to, path.length)
+        path.push(to)
+        continue
+      }
+      const rim = path.splice(from)
+      for (const v of rim) seen.delete(v)
+      close(rim)
+      path.push(to)
+      seen.set(to, path.length - 1)
+      if (path.length === 1 && !next.has(to)) break
+    }
+  }
+  return { ...mesh, idx: Uint32Array.from([...idx, ...T]) }
+}
+
+/**
+ * An open surface as a solid: a second surface `thickness` behind it, joined along the rims.
+ * For things seen from one side only, where nobody knows what the back looks like.
+ */
+export function thicken(mesh, thickness) {
+  const { pos, idx, col } = mesh
+  const n = pos.length / 3
+  let nrm = new Float64Array(pos.length)
+  const around = Array.from({ length: n }, () => [])
+  const open = new Map()
+  for (let t = 0; t < idx.length; t += 3) {
+    const [a, b, c] = [idx[t] * 3, idx[t + 1] * 3, idx[t + 2] * 3]
+    const u = [0, 1, 2].map((k) => pos[b + k] - pos[a + k])
+    const v = [0, 1, 2].map((k) => pos[c + k] - pos[a + k])
+    const f = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    for (const i of [a, b, c]) for (let k = 0; k < 3; k++) nrm[i + k] += f[k]
+    for (let k = 0; k < 3; k++) {
+      const [p, q] = [idx[t + k], idx[t + ((k + 1) % 3)]]
+      around[p].push(q)
+      const back = q * n + p
+      if (open.has(back)) open.get(back) === 1 ? open.delete(back) : open.set(back, open.get(back) - 1)
+      else open.set(p * n + q, (open.get(p * n + q) ?? 0) + 1)
+    }
+  }
+  const unit = (m) => {
+    for (let i = 0; i < m.length; i += 3) {
+      const l = Math.hypot(m[i], m[i + 1], m[i + 2]) || 1
+      for (let k = 0; k < 3; k++) m[i + k] /= l
+    }
+    return m
+  }
+  unit(nrm)
+  // Evened out, so the back stays smooth where the front is rough.
+  for (let round = 0; round < 6; round++) {
+    const next = Float64Array.from(nrm)
+    around.forEach((list, i) => list.forEach((j) => [0, 1, 2].forEach((k) => (next[i * 3 + k] += nrm[j * 3 + k]))))
+    nrm = unit(next)
+  }
+  const P = new Float64Array(pos.length * 2)
+  P.set(pos)
+  for (let i = 0; i < pos.length; i++) P[pos.length + i] = pos[i] - nrm[i] * thickness
+  const T = Array.from(idx)
+  for (let t = 0; t < idx.length; t += 3) T.push(idx[t] + n, idx[t + 2] + n, idx[t + 1] + n)
+  for (const [key, times] of open) {
+    const [a, b] = [Math.floor(key / n), key % n]
+    for (let i = 0; i < times; i++) T.push(b, a, a + n, b, a + n, b + n)
+  }
+  return { pos: P, idx: Uint32Array.from(T), ...(col ? { col: Uint8Array.from([...col, ...col]) } : {}) }
+}
+
 /** Keep the pieces with at least `share` of the largest piece's triangles. */
 export function dropCrumbs(mesh, share = 0.03) {
   const { pos, idx, col } = mesh

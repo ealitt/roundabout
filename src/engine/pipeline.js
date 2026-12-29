@@ -29,7 +29,7 @@ import { focusOf, spreadViews } from '../geometry/cameras.js'
 import { toBytes } from '../geometry/finish.js'
 import { graphicsCard } from './device.js'
 import { ScanError } from './errors.js'
-import { COARSE, isTangled, surfaceSettings } from './surface.js'
+import { COARSE, isTangled, NEAR, surfaceSettings } from './surface.js'
 
 const PROJECT_NAME = 'roundabout-build'
 let core = null
@@ -229,27 +229,36 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
   }
 }
 
-/** A surface through oriented points (screened Poisson), closed where it can be. */
-export async function surfaceFrom({ points, level, onStep }) {
+/** A surface through oriented points (screened Poisson). `open`: it has holes to close. */
+export async function surfaceFrom({ points, level, near = false, onStep }) {
   resetRun()
   releaseIdleWorkers()
   onStep({ step: 'surface', fraction: 0 })
   const { count, pos, nrm, col } = points
-  const solve = (depth, dense, share) =>
-    meshify(
-      { dense, settings: { ...surfaceSettings(level), depth } },
-      {
-        onLog: (m, l) => core.log.log(m, l, 'Products'),
-        onProgress: (d, t, _l, f) => onStep({ step: 'surface', fraction: share[0] + (share[1] - share[0]) * (f ?? (t ? d / t : 0)) }),
-        transfer: [dense.pos.buffer, dense.nrm.buffer, ...(dense.col ? [dense.col.buffer] : [])],
-      },
-    )
   const fine = level.mesh > COARSE
-  let { mesh } = await solve(COARSE, fine ? { count, pos: pos.slice(), nrm: nrm.slice(), col: null } : { count, pos, nrm, col }, fine ? [0, 0.15] : [0, 1])
-  if (isTangled(mesh?.count ?? 0)) throw new ScanError('photos-disagree')
-  if (fine) ({ mesh } = await solve(level.mesh, { count, pos, nrm, col }, [0.15, 1]))
+  const copy = () => ({ count, pos: pos.slice(), nrm: nrm.slice(), col: fine ? null : (col?.slice() ?? null) })
+  const solve = async (depth, dense, share, near = 0) =>
+    (
+      await meshify(
+        { dense, settings: { ...surfaceSettings(level, near), depth } },
+        {
+          onLog: (m, l) => core.log.log(m, l, 'Products'),
+          onProgress: (d, t, _l, f) => onStep({ step: 'surface', fraction: share[0] + (share[1] - share[0]) * (f ?? (t ? d / t : 0)) }),
+          transfer: [dense.pos.buffer, dense.nrm.buffer, ...(dense.col ? [dense.col.buffer] : [])],
+        },
+      )
+    ).mesh
+  // `near`: LiDAR points are few and even, so what was not seen can stay open from the start.
+  let open = near
+  let mesh = await solve(COARSE, copy(), fine ? [0, 0.15] : [0, 1], open ? NEAR : 0)
+  if (isTangled(mesh?.count ?? 0) && !open) {
+    open = true
+    mesh = await solve(COARSE, copy(), [0.15, 0.2], NEAR)
+  }
+  if (isTangled(mesh?.count ?? 0)) throw new ScanError('photos-disagree', `${mesh.count} triangles from ${count} points in a first, coarse surface`)
+  if (fine) mesh = await solve(level.mesh, { count, pos, nrm, col }, [0.2, 1], open ? NEAR : 0)
   if (!mesh?.nVerts) throw new ScanError('no-surface')
-  return mesh
+  return Object.assign(mesh, { open })
 }
 
 /** Photo texture for a mesh in the photos' own frame. → textured mesh, or null when it can't. */

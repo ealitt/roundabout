@@ -1,7 +1,7 @@
 // Compares the depth kernels on this computer: the engine's own, ours on the processor and
 // the one on the graphics card. `npm run dev`, then open /tests/browser/depth.html.
 import { computeDepthMap as engineKernel } from '/engine/src/core/sfm/reconstruction.js'
-import { computeDepthMap as ownKernel } from '/src/engine/depth/kernel.js'
+import { computeDepthMap as ownKernel } from '/src/engine/kernels/depth.js'
 import { computeDepthMapGPU, prepareDepthMapGPU } from '/engine/src/workers/gpu/depthMapGpu.js'
 import { depthScene } from '../fixtures/depthScene.js'
 

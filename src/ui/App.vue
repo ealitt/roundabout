@@ -5,9 +5,10 @@ import { app, goHome, loadScans, renameScan } from '../store/app.js'
 import AddScreen from './AddScreen.vue'
 import SetupScreen from './SetupScreen.vue'
 const BuildingScreen = defineAsyncComponent(() => import('./BuildingScreen.vue'))
+const LiveScreen = defineAsyncComponent(() => import('./LiveScreen.vue'))
 const ResultScreen = defineAsyncComponent(() => import('./ResultScreen.vue'))
 
-const screen = computed(() => ({ add: AddScreen, setup: SetupScreen, building: BuildingScreen, result: ResultScreen })[app.screen])
+const screen = computed(() => ({ add: AddScreen, setup: SetupScreen, building: BuildingScreen, result: ResultScreen, live: LiveScreen })[app.screen])
 const steps = [
   { id: 'add', label: 'Add' },
   { id: 'setup', label: 'Set up' },
@@ -58,7 +59,7 @@ onMounted(loadScans)
 
 <style scoped>
 .shell { min-height: 100%; display: grid; grid-template-rows: auto 1fr; }
-.shell.setup, .shell.building, .shell.result { height: 100dvh; }
+.shell.live, .shell.setup, .shell.building, .shell.result { height: 100dvh; }
 .bar {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -84,7 +85,7 @@ main { min-height: 0; display: flex; flex-direction: column; }
   .title { justify-self: end; max-width: 56vw; }
 }
 @media (max-width: 899px) {
-  .shell.setup, .shell.result { height: auto; }
+  .shell.live, .shell.setup, .shell.result { height: auto; }
   .setup main, .result main { min-height: auto; }
 }
 </style>

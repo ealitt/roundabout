@@ -88,9 +88,9 @@ export async function buildModel({ source, level, fromVideo, lidar = null, optio
     const ready = await geometry('prepareObject', input, [input.cloud.pos.buffer, input.cloud.nrm.buffer])
     guard()
     if (ready.points.count < 300) throw new ScanError('no-object')
-    const surface = await surfaceFrom({ points: ready.points, level, onStep })
+    const surface = await surfaceFrom({ points: ready.points, level, near: !source, onStep })
     guard()
-    const solid = await geometry('closeObject', { mesh: { pos: surface.pos, idx: surface.idx, col: surface.col }, base: ready.report.base })
+    const solid = await geometry('closeObject', { mesh: { pos: surface.pos, idx: surface.idx, col: surface.col }, base: ready.report.base, open: surface.open })
     guard()
     if (!solid.idx.length) throw new ScanError('no-surface')
 
@@ -131,7 +131,7 @@ export async function buildModel({ source, level, fromVideo, lidar = null, optio
         edits: { ...NO_EDITS(), mmPerUnit },
       },
       pages,
-      stats: { ...raw.stats, ...extra, ...ready.report, seconds, triangles: check.triangles, closed: check.closed, openEdges: check.openEdges },
+      stats: { ...raw.stats, ...extra, ...ready.report, shell: solid.shell, seconds, triangles: check.triangles, closed: check.closed, openEdges: check.openEdges },
     }
   } catch (err) {
     const e = stopped ? new ScanError('cancelled') : toScanError(err)
