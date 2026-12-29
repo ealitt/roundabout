@@ -307,6 +307,7 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
  * the way around. → mesh; `open`: it has holes to close, `eased`: why it has less detail
  */
 export async function surfaceFrom({ points, level, near = false, closed = false, cancelled = () => false, onStep }) {
+  boot() // a LiDAR scan comes here first, with no engine step before it
   resetRun()
   releaseIdleWorkers()
   onStep({ step: 'surface', fraction: 0 })

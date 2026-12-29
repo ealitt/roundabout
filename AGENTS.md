@@ -86,7 +86,18 @@ level. Leave them alone unless a level gave a result you can name a fault in:
 | Problem "There isn't enough detail to follow" | Shiny, clear or plain object | Matte spray, tape marks, a patterned mat, new photos |
 | Problem about memory | Too much for this device | One level lower, close other tabs |
 | Problem "no depth came out" | Even the smallest depth pictures failed. `detail` has the reason | One level lower, or `controls: { "thin": 2 }` |
-| `builtWithLessDetail` | The level did not fit in memory, so the last steps used less detail | See the controls above |
+| `builtWithLessDetail` | The level did not fit in memory or in the browser's storage, so the last steps used less detail | Storage: see below. Memory: see the controls above |
+
+### Making room
+
+High keeps about 1.5 GB of working files in the browser while it builds. `get_storage` says what
+takes room, in megabytes: each scan, `outlineTools` and `leftovers` of stopped builds.
+
+- `leftovers` and `tools` hold nothing the person made. The tools load again when needed.
+- `delete_scan` removes one scan. `clear_data` removes every scan (`scans`) or all of it (`everything`).
+
+None of it can be undone. Say exactly what goes, get a yes, then pass `confirmed: true`. Export
+models worth keeping first.
 
 ## Examples
 

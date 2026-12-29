@@ -203,6 +203,14 @@ tool(
   { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
   ({ scan }) => call('deleteScan', scan),
 )
+tool('get_storage', 'How much room the app takes on this computer, in megabytes: each scan, the outline tools it loaded, and files left by stopped builds. Look here when a build says storage was full.', {}, READ, () => call('storage'))
+tool(
+  'clear_data',
+  'Clear what the app keeps on this computer. scans = every scan with its photos and models; tools = the outline models, which load again when needed; leftovers = files from stopped builds; everything = all of it. Exported files stay. Cannot be undone, so ask the person first. For one scan use delete_scan.',
+  { what: z.enum(['scans', 'tools', 'leftovers', 'everything']), confirmed: z.literal(true).describe('true only after the person said yes to clearing exactly this') },
+  { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  ({ what }) => call('clearData', what),
+)
 
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => close().finally(() => process.exit(0)))
 process.stdin.on('close', () => close().finally(() => process.exit(0)))

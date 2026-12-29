@@ -44,6 +44,14 @@ const describeScan = (s) => ({
   models: s.builds.map((b) => ({ id: b.id, quality: b.quality, seconds: b.stats.seconds, placed: b.stats.placed, photos: b.stats.photos })),
 })
 
+const mb = (bytes) => Math.round(bytes / 1e5) / 10
+const describeRoom = (r) => ({
+  megabytes: mb(r.total),
+  scans: app.scans.map((s) => ({ id: s.id, name: s.name, megabytes: mb(r.scans.get(s.id) ?? 0) })),
+  outlineTools: mb(r.tools),
+  leftovers: mb(r.leftovers),
+})
+
 const api = {
   version: APP.version,
 
@@ -73,6 +81,10 @@ const api = {
     await store.removeScan(id)
     return { deleted: id }
   },
+  /** What the app keeps in this browser, in megabytes, and what can be cleared. */
+  storage: async () => describeRoom(await store.measureRoom()),
+  /** Clears 'scans', 'tools' (the outline models), 'leftovers' (stopped builds) or 'everything'. Can't be undone. */
+  clearData: async (what) => ({ cleared: what, ...describeRoom(await store.clearData(what)) }),
 
   /** What a build would use at a quality, before spending time on it. */
   plan: (quality) => {

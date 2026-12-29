@@ -225,7 +225,7 @@ const example = computed(() => getExample(app.scan?.example))
           <div><dt>Triangles</dt><dd>{{ stats.triangles.toLocaleString() }}</dd></div>
           <div><dt>Time</dt><dd>{{ stats.seconds >= 60 ? `${Math.floor(stats.seconds / 60)} min ${stats.seconds % 60} s` : `${stats.seconds} s` }}</dd></div>
         </dl>
-        <p v-if="/storage/.test(stats.eased)" class="small note">This browser had too little storage room for {{ level.label }}, so the depth pictures were made smaller. Delete old scans, or leave the private window, and build again.</p>
+        <p v-if="/storage/.test(stats.eased)" class="small note">This browser had too little storage room for {{ level.label }}, so the depth pictures were made smaller. Make room under Storage on the first screen, or leave the private window, and build again.</p>
         <p v-else-if="stats.eased" class="small note">Built with less detail than {{ level.label }} can have, to fit in memory. Close other tabs, or raise Memory to use under Advanced.</p>
         <p v-if="stats.cutout === 0" class="small note">The outline couldn’t be found by itself, so this model was made without it. Go back and point at the object.</p>
         <PhotoCredit v-if="example" :example="example">{{ example.size }} Keep this credit if you share the model.</PhotoCredit>

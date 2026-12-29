@@ -56,7 +56,7 @@ export const PROBLEMS = {
     body: 'Close other tabs and use a lower quality. A laptop with 16 GB handles High.',
   },
   timeout: { title: 'The photos took too long to open', body: 'Try again with fewer photos.' },
-  storage: { title: 'There isn’t enough free storage', body: 'Delete an old scan here, or free some space on this device.' },
+  storage: { title: 'There isn’t enough free storage', body: 'Clear old scans under Storage on the first screen, or free some space on this device.' },
   unknown: { title: 'Something went wrong', body: 'Your photos are still here. Try again, or use a lower quality.' },
 }
 

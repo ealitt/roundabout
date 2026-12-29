@@ -10,6 +10,7 @@ import { checkLever, tuned } from '../engine/levers.js'
 import { PROBLEMS, ScanError, toScanError } from '../engine/errors.js'
 import { finished, NO_EDITS, quarterTurn, turnedBounds } from '../geometry/model.js'
 import * as db from './db.js'
+import * as room from './room.js'
 import { EXAMPLES, exampleUrl, getExample } from '../examples.js'
 
 export const app = reactive({
@@ -21,6 +22,7 @@ export const app = reactive({
   problem: null, // { title, body }
   buildId: null,
   saveFailed: false,
+  room: null, // { scans: Map(id → bytes), scansBytes, tools, leftovers, total }
 })
 export const live = shallowRef(null) // cameras and points while a build runs
 export const current = shallowRef(null) // { model, pages, stats }
@@ -87,6 +89,8 @@ export async function loadScans() {
   // The pictures first: the list is drawn once, as soon as it is set.
   await Promise.all(scans.map(async (s) => keepThumb(`${s.id}/cover`, await db.readMedia(`${s.id}/cover`).catch(() => null))))
   app.scans = scans.sort((a, b) => b.createdAt - a.createdAt)
+  // A tab closed during a build leaves its working files behind, over a gigabyte at High.
+  await room.clearWorkFiles().catch(() => {})
 }
 
 function freshScan(name, kind) {
@@ -362,10 +366,55 @@ export async function openBuild(buildId) {
   app.screen = 'result'
 }
 
+// ── Clearing ────────────────────────────────────────────────────────────────
+
+const notNow = () => {
+  if (app.screen === 'building' || app.reading) throw new Error('Wait for the work to finish, or stop it, before you delete anything')
+}
+const dropThumb = (key) => {
+  URL.revokeObjectURL(thumbs.get(key))
+  thumbs.delete(key)
+}
+
+/** How much room the app takes on this device. Also kept in app.room for the interface. */
+export async function measureRoom() {
+  app.room = markRaw(await room.measure(app.scans.map((s) => s.id)))
+  return app.room
+}
+
 export async function removeScan(id) {
+  if (!app.scans.some((s) => s.id === id)) throw new Error('There is no scan with that id')
+  notNow()
+  if (app.scan?.id === id) clearTimeout(saving) // or a late save brings its model back
   await db.deleteScan(id)
+  dropThumb(`${id}/cover`)
   app.scans = app.scans.filter((s) => s.id !== id)
   if (app.scan?.id === id) goHome()
+}
+
+export const CLEARABLE = ['scans', 'tools', 'leftovers', 'everything']
+/** Clear one kind of data, or everything this app keeps. The app itself and exported files stay. */
+export async function clearData(what) {
+  if (!CLEARABLE.includes(what)) throw new Error(`Clear one of ${CLEARABLE.join(', ')}`)
+  notNow()
+  const all = what === 'everything'
+  if (all || what === 'scans') {
+    for (const { id } of [...app.scans]) await removeScan(id)
+  }
+  if (all || what === 'tools') await room.clearTools()
+  if (all || what === 'leftovers') {
+    await db.deleteStrays(app.scans.map((s) => s.id))
+    await room.clearWorkFiles()
+  }
+  if (all) {
+    try {
+      localStorage.removeItem('roundabout.times')
+    } catch {
+      /* private window: there was nothing */
+    }
+    app.saveFailed = false
+  }
+  return measureRoom()
 }
 
 export function renameScan(name) {
@@ -470,7 +519,7 @@ export async function build() {
       // By the names the files get above.
       poses: new Map(alone ? [] : chosen.map((c, i) => [`${String(i).padStart(4, '0')}_${c.name}`, asCamera({ ...plain(scan.items.find((x) => x.key === c.key).pose), K: [1] }, c.key, [2, 2])])),
     }
-    const result = await buildModel({
+    const result = await room.whileBuilding(() => buildModel({
       source: alone ? null : source,
       lidar,
       level,
@@ -478,7 +527,7 @@ export async function build() {
       options: { ...options, cutout },
       onProgress: (p) => (app.progress = { ...app.progress, ...p }),
       onLive: (l) => (live.value = l),
-    })
+    }))
     const id = newId()
     await db.saveModel(`${scan.id}/${id}`, result).catch(() => (app.saveFailed = true))
     scan.builds.push({ id, quality: level.id, createdAt: Date.now(), stats: { ...result.stats, unplaced: result.stats.unplaced.length } })

@@ -49,6 +49,8 @@ Safari doesn't let web pages use LiDAR, so there are two ways:
 
 After the first visit it also opens offline, and it can be installed as an app.
 
+Scans stay in the browser until you delete them. **Storage**, beside Your scans, shows what takes room and clears one scan or everything.
+
 ## For agents
 
 `mcp/` is an MCP server that runs whole scans. See [AGENTS.md](AGENTS.md).

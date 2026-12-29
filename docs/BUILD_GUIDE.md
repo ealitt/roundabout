@@ -136,7 +136,11 @@ scale to millimeters, centre, stand on zero.
 
 **Where things live.** Scans are in IndexedDB. WebSfM's working files are in the browser's
 private file system and are deleted after each build. A rebuild starts from the photos,
-so there is no half-finished state to restore.
+so there is no half-finished state to restore. A tab closed during a build leaves those
+files behind; the next visit clears them, unless a build runs in another tab (`roundabout-build`
+lock). `src/store/room.js` measures and clears what the app keeps: scans, outline models and
+leftovers. It touches only this app's own data, since every page on the same github.io
+address shares one browser storage.
 
 ### Where the speed comes from
 
@@ -244,7 +248,7 @@ LiDAR sees about 1 cm. Things smaller than a shoebox need the photos.
 
 The same actions three ways: buttons, `window.roundabout` (`src/api/page.js`), and the
 MCP server (`mcp/`), which serves `dist/` on 127.0.0.1 and drives the installed Chrome.
-21 tools. `AGENTS.md` is written for the agent that uses them, and `get_guide` returns it.
+23 tools. `AGENTS.md` is written for the agent that uses them, and `get_guide` returns it.
 Two things are refused on purpose: a print file without a real size, and deleting
 without the person's yes.
 
@@ -268,11 +272,13 @@ server and the real app.
 | Input | Level | Time | Placed | Closed | Shape error, middle value | Shape error, 90% under |
 |---|---|---|---|---|---|---|
 | **Real:** stone hound, 65 phone photos | Preview | 49 s | 60 of 60 | yes | 0.43% of its height | 2.2% |
+| **Real:** stone hound, outlines on | Preview | 2 to 3 min | 60 of 60 | yes | 0.41% of its height | 2.0% |
 | **Real:** stone hound, 65 phone photos | Low | 2 min 0 s | 60 of 60 | yes | 0.41% of its height | 2.3% |
 | **Real:** Buddha head, 67 photos | Preview | 41 s | 67 of 67 | yes | no reference | |
 | **Real:** clay pot, 80 phone photos | Preview | 1 min 10 s | 80 of 80 | yes | no reference | |
 | **Real:** clay pot, 80 phone photos | Medium | 8 min 36 s | 80 of 80 | yes | no reference | |
 | **Real:** skull, 72 photos | Preview | 43 s | 67 of 72 | yes, but its top is guessed | no reference | |
+| **Real:** skull, outlines on | Preview | 2 min 27 s | 67 of 72 | yes, whole top | no reference | |
 | **Real:** skull, 72 photos | Low | 2 min 14 s | 70 of 72 | yes, but its top is guessed | no reference | |
 | **Real:** small drone, a video | Preview | 59 s | 95 of 95 | yes, thin arms come out rough | no reference | |
 | **Real:** chair, LiDAR alone | Preview | 4 s | no photos needed | yes | no reference | |
@@ -284,6 +290,7 @@ server and the real app.
 - **The rock** is 93.8 × 81.8 × 95.8 mm and 338.2 cm³. Both models came out at 345 cm³, 2% too large, given only the height.
 - The real inputs are the bundled examples. The photos are 1600 and 1920 px on the long side.
 - Earlier on the same day, before the speed work, the hound took 2 min 43 s at Preview and 8 min 50 s at Low.
+- **With outlines** the hound is also more complete: 90% of the reference lies within 0.8% of the model, where it was 1.3% without them. The time is without a graphics card, at 8 seconds an outline.
 - **The skull** shows what photos from the side alone do: none look down on it, and the crown is plain white. The face is sharp, and the crown is a guess with a bump on it.
 - Repeated runs differ by about a tenth of a percent in shape, and by 10 to 20 s when the computer does other work.
 - WebGPU was run once on an emulated card with ten small photos, to check that the path works.

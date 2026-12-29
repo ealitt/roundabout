@@ -1,9 +1,11 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { live } from '../lidar/live.js'
-import { addExample, addFiles, app, openLive, openScan, removeScan, thumbUrl } from '../store/app.js'
+import { addExample, addFiles, app, measureRoom, openLive, openScan, removeScan, thumbUrl } from '../store/app.js'
+import { roomText } from '../store/room.js'
 import { EXAMPLES, exampleUrl } from '../examples.js'
 import PhotoCredit from './PhotoCredit.vue'
+import StorageDialog from './StorageDialog.vue'
 
 const over = ref(false)
 const photos = ref(null)
@@ -11,6 +13,12 @@ const video = ref(null)
 const camera = ref(null)
 const lidar = ref(null)
 const removing = ref(null)
+const storing = ref(false)
+const anything = computed(() => app.scans.length || app.room?.total > 0)
+const sizeOf = (s) => roomText(app.room.scans.get(s.id) ?? 0)
+const measured = () => measureRoom().catch(() => {})
+onMounted(measured)
+watch(() => app.scans.length, measured)
 const onPhone = matchMedia('(pointer: coarse)').matches
 
 const pick = (e) => {
@@ -70,14 +78,19 @@ const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', 
       <input ref="camera" class="sr" type="file" accept="video/*" capture="environment" tabindex="-1" aria-label="Record a video" @change="pick" />
     </section>
 
-    <section v-if="app.scans.length" class="recent" aria-labelledby="recent">
-      <h2 id="recent">Your scans</h2>
+    <section v-if="anything" class="recent" aria-labelledby="recent">
+      <div class="row spread">
+        <h2 id="recent">Your scans</h2>
+        <button v-if="app.room" class="button" @click="storing = true">Storage: {{ roomText(app.room.total) }}</button>
+      </div>
+      <p v-if="!app.scans.length" class="soft">No scans on this device yet.</p>
       <ul class="cards">
         <li v-for="s in app.scans" :key="s.id" class="card">
           <button class="open" @click="openScan(s.id)">
             <img :src="thumbUrl({ key: `${s.id}/cover` })" alt="" />
             <span class="name">{{ s.name }}</span>
             <span class="small soft">{{ s.builds.length ? `Model ready, ${when(s.createdAt)}` : `Not built yet, ${when(s.createdAt)}` }}</span>
+            <span v-if="app.room" class="small soft">{{ sizeOf(s) }}</span>
           </button>
           <div v-if="removing === s.id" class="row sure">
             <button class="button" @click="removeScan(s.id)">Delete for good</button>
@@ -136,6 +149,7 @@ const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', 
         <p class="soft">The model comes out at its real size. LiDAR sees details down to about 1 centimeter, so it suits things larger than a shoebox. For small things, build from the photos in the same scan and let LiDAR set the size.</p>
       </details>
     </section>
+    <StorageDialog v-if="storing" @close="storing = false" />
   </div>
 </template>
 
