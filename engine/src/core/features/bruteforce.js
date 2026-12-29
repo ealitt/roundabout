@@ -1,5 +1,6 @@
 import init, { match_descriptors } from '../../wasm/matching/matching.js'
 import { descriptorsAsFloat } from './siftDescriptors.js'
+import { matchBytes } from '../../../../src/engine/kernels/matching.js'
 
 let initPromise = null
 
@@ -23,8 +24,7 @@ function ensureWasm() {
  */
 export async function matchDescriptors(descA, descB, options = {}) {
   const { ratioThreshold = 0.75, crossCheck = false, dim = 128 } = options
-  await ensureWasm()
-  const raw = match_descriptors(descriptorsAsFloat(descA), descriptorsAsFloat(descB), dim, ratioThreshold, crossCheck)
+  const raw = (await matchBytes(descA, descB, { dim, ratioThreshold, crossCheck })) ?? (await ensureWasm(), match_descriptors)(descriptorsAsFloat(descA), descriptorsAsFloat(descB), dim, ratioThreshold, crossCheck)
   const count = raw.length / 3
   const matches = []
   for (let i = 0; i < count; i++) {

@@ -1457,7 +1457,7 @@ export const DENSE_TUNING = {
   //
   // mvs.rs sweeps over rows. 640×480, 6 sources, natively:
   // best-K 91.8 → 8.9 s, ACMH 246 → 22.1 s on 20 cores (2026-10-26).
-  cpuDepthThreads: true,
+  cpuDepthThreads: false,
   // ACMP planar priors: support points, one per priorGrid² cell below priorMaxCost, then
   // priorIterations sweeps from the finished map with the prior in the cost (the paper's
   // α, γ, σ_n; σ_d = depth range / 64). On or off is Depth Maps ▸ Method's; this is only

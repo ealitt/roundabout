@@ -15,7 +15,8 @@ import { userError } from '../core/i18n/msg.js'
 
 // One worker per core (minus one for the UI thread), capped so we don't spawn a
 // pile of workers that each load their own wasm copy on first use.
-export const MAX_POOL_SIZE = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1))
+const poolLimit = (cores) => Math.max(1, cores <= 4 ? cores : Math.min(14, cores - 1))
+export const MAX_POOL_SIZE = poolLimit(navigator.hardwareConcurrency || 4)
 const storedPoolSize = typeof localStorage === 'undefined' ? 0 : Number(prefGet('websfm.compute.workerCount'))
 export let POOL_SIZE =
   storedPoolSize > 0 ? Math.max(1, Math.min(MAX_POOL_SIZE, Math.round(storedPoolSize))) : MAX_POOL_SIZE

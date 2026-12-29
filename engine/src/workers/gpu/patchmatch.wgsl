@@ -139,84 +139,96 @@ fn perturbNormal(s : ptr<function, u32>, n : vec3<f32>, ray : vec3<f32>, shrink 
   return select(n, p, dot(p, ray) < -0.1);
 }
 
-// ZNCC cost of plane (depth at (u,v), normal n) against source `si`.
-fn planeCost(si : u32, u : u32, v : u32, depth : f32, n : vec3<f32>) -> f32 {
-  let s = srcs[si];
-  let pu = (f32(u) - params.rcx) / params.rfx;
-  let pv = (f32(v) - params.rcy) / params.rfy;
-  let P  = vec3<f32>(pu * depth, pv * depth, depth);
-  let d  = dot(n, P);
-  if (abs(d) < 1e-9) { return 2.0; }
+// Roundabout's own cost of a plane, in place of the engine's (scripts/sync-engine.mjs).
+// Everything about the reference window is worked out once per pixel instead of once per
+// plane and photo: the weights, the centered values and their variance. That leaves one
+// texture read per sample instead of two, and no exponential.
+var<private> winW : array<f32, 121>; // weights, summing to 1
+var<private> winR : array<f32, 121>; // weight × (value − weighted mean)
+var<private> winVar : f32;
+var<private> winMid : f32;
 
-  let R0 = s.r0.xyz; let R1 = s.r1.xyz; let R2 = s.r2.xyz; let T = s.t.xyz;
-  // The plane-induced homography R + t·nᵀ/d for n·X = d (d = n·P), once per call: the
-  // "+" (not the H&Z "−") is required by this d-sign convention (mvs.rs). Folded with
-  // the reference intrinsics, a tap's source point is xs = A·x + B·y + C, two FMAs a
-  // tap instead of building the ray and both dot products every time.
-  let tn = T / d;
-  let M0 = R0 + tn.x * n; let M1 = R1 + tn.y * n; let M2 = R2 + tn.z * n;
-  // The source intrinsics go in too (row x·fx + z·cx, y·fy + z·cy): su = xs.x / xs.z.
-  let H0 = M0 * s.fx + M2 * s.cx; let H1 = M1 * s.fy + M2 * s.cy;
-  let A = vec3<f32>(H0.x, H1.x, M2.x) / params.rfx;
-  let B = vec3<f32>(H0.y, H1.y, M2.y) / params.rfy;
-  let C = vec3<f32>(H0.z, H1.z, M2.z) - A * params.rcx - B * params.rcy;
-  let layer = i32(si);
-  let mw = f32(params.maxW); let mh = f32(params.maxH);
-  let sw = f32(s.w); let sh = f32(s.h);
-  var sumR = 0.0; var sumS = 0.0; var sumRR = 0.0; var sumSS = 0.0; var sumRS = 0.0; var cnt = 0.0;
-  // Sums are over values SHIFTED by the first contributing sample. ZNCC is
-  // shift-invariant, but raw f32 sums (Σx² up to 255²·121 ≈ 7.9e6) minus n·mean²
-  // cancel catastrophically on bright low-contrast patches. Same in mvs.rs.
-  var kR = 0.0; var kS = 0.0;
-  var sumW = 0.0;
-  let rc = textureLoad(refTex, vec2<i32>(i32(u), i32(v)), 0).r * 255.0;
-
+fn prepareWindow(u : u32, v : u32) {
   let w0 = -((params.radius / params.wstep) * params.wstep);
-  for (var y = w0; y <= params.radius; y = y + params.wstep) {
-    for (var x = w0; x <= params.radius; x = x + params.wstep) {
-      let xi = i32(u) + x;
-      let yi = i32(v) + y;
-      if (xi < 0 || yi < 0 || xi >= i32(params.refW) || yi >= i32(params.refH)) { continue; }
-      let xs = A * f32(xi) + B * f32(yi) + C;
-      if (abs(xs.z) < 1e-9) { continue; }
-      // As mvs.rs plane_cost: xs = (n·ray / d) · X_src, so a plane point behind the source
-      // (xs.z · (n·ray / d) < 0) would project mirrored: no measurement from this source.
-      let nr = n.x * (f32(xi) - params.rcx) / params.rfx + n.y * (f32(yi) - params.rcy) / params.rfy + n.z;
-      if (xs.z * (nr / d) < 0.0) { return INVALID; }
-      let iz = 1.0 / xs.z;
-      let su = xs.x * iz;
-      let sv = xs.y * iz;
-      if (su < 0.0 || sv < 0.0 || su >= sw || sv >= sh) { return INVALID; } // warp left source → no measurement
-      // Clamp to the valid region so bilinear never reaches the layer's zero pad.
-      let cu = clamp(su, 0.0, sw - 1.0);
-      let cv = clamp(sv, 0.0, sh - 1.0);
-      // Masked source texel (frame/fiducial) — reject like an out-of-bounds warp: any of
-      // the four the bilinear sample weighs (mvs.rs mask_hit).
-      if (params.hasMask == 1u && maskHit(s, layer, cu, cv)) { return INVALID; }
-      let r0 = textureLoad(refTex, vec2<i32>(xi, yi), 0).r * 255.0;
-      let s0 = textureSampleLevel(srcTexArr, samp,
-                 vec2<f32>((cu + 0.5) / mw, (cv + 0.5) / mh), layer, 0.0).r * 255.0;
-      var wt = 1.0;
-      if (params.bilOn == 1u) {
-        let dc = r0 - rc;
-        wt = exp(-f32(x * x + y * y) * params.bilS - dc * dc * params.bilC);
+  let mid = textureLoad(refTex, vec2<i32>(i32(u), i32(v)), 0).r * 255.0;
+  var sum = 0.0; var mean = 0.0; var k = 0u;
+  for (var y = w0; y <= -w0; y = y + params.wstep) {
+    for (var x = w0; x <= -w0; x = x + params.wstep) {
+      let xi = i32(u) + x; let yi = i32(v) + y;
+      var w = 0.0; var d = 0.0;
+      if (xi >= 0 && yi >= 0 && xi < i32(params.refW) && yi < i32(params.refH)) {
+        d = textureLoad(refTex, vec2<i32>(xi, yi), 0).r * 255.0 - mid;
+        w = 1.0;
+        if (params.bilOn == 1u) { w = exp(-f32(x * x + y * y) * params.bilS - d * d * params.bilC); }
       }
-      if (cnt == 0.0) { kR = r0; kS = s0; }
-      let rval = r0 - kR;
-      let sval = s0 - kS;
-      sumR += wt * rval; sumS += wt * sval;
-      sumRR += wt * rval * rval; sumSS += wt * sval * sval; sumRS += wt * rval * sval;
-      cnt += 1.0; sumW += wt;
+      winW[k] = w; winR[k] = d;
+      sum += w; mean += w * d;
+      k = k + 1u;
     }
   }
-  if (cnt < 4.0) { return INVALID; } // too little overlap → no measurement
-  let mr = sumR / sumW; let ms = sumS / sumW;
-  let vr = sumRR / sumW - mr * mr; let vs = sumSS / sumW - ms * ms;
-  let cov = sumRS / sumW - mr * ms;
-  if (vr < VAR_FLOOR) { return INVALID; } // textureless REFERENCE patch → no measurement
-  if (vs < VAR_FLOOR) { return 2.0; }     // textured ref onto flat source → bad hypothesis
-  let denom = sqrt(vr * vs);
-  return 1.0 - clamp(cov / denom, -1.0, 1.0);
+  mean = mean / sum;
+  var variance = 0.0;
+  for (var j = 0u; j < k; j = j + 1u) {
+    let w = winW[j] / sum;
+    let d = winR[j] - mean;
+    winW[j] = w; winR[j] = w * d;
+    variance += w * d * d;
+  }
+  winVar = variance; winMid = mid;
+}
+
+// ZNCC cost of plane (depth at (u,v), normal n) against source `si`. `prepareWindow(u, v)` first.
+fn planeCost(si : u32, u : u32, v : u32, depth : f32, n : vec3<f32>) -> f32 {
+  if (winVar < VAR_FLOOR) { return INVALID; } // textureless REFERENCE patch → no measurement
+  let s = srcs[si];
+  let P = vec3<f32>((f32(u) - params.rcx) / params.rfx * depth, (f32(v) - params.rcy) / params.rfy * depth, depth);
+  let d = dot(n, P);
+  if (abs(d) < 1e-9) { return 2.0; }
+
+  // The plane-induced homography R + t·nᵀ/d with both cameras' intrinsics folded in: the
+  // source point of window offset (x, y) is (H + X·x + Y·y), divided by its z.
+  let tn = s.t.xyz / d;
+  let M0 = s.r0.xyz + tn.x * n; let M1 = s.r1.xyz + tn.y * n; let M2 = s.r2.xyz + tn.z * n;
+  let H0 = M0 * s.fx + M2 * s.cx; let H1 = M1 * s.fy + M2 * s.cy;
+  let X = vec3<f32>(H0.x, H1.x, M2.x) / params.rfx;
+  let Y = vec3<f32>(H0.y, H1.y, M2.y) / params.rfy;
+  let C = vec3<f32>(H0.z, H1.z, M2.z) + X * (f32(u) - params.rcx) + Y * (f32(v) - params.rcy);
+
+  // The warped window is convex, so its corners bound it: one test instead of one a sample.
+  let w0 = -((params.radius / params.wstep) * params.wstep);
+  let r = f32(-w0);
+  let c00 = C - X * r - Y * r; let c10 = C + X * r - Y * r;
+  let c01 = C - X * r + Y * r; let c11 = C + X * r + Y * r;
+  if (min(min(c00.z, c10.z), min(c01.z, c11.z)) <= 1e-9) { return INVALID; } // behind the source
+  let p00 = c00.xy / c00.z; let p10 = c10.xy / c10.z; let p01 = c01.xy / c01.z; let p11 = c11.xy / c11.z;
+  let lo = min(min(p00, p10), min(p01, p11));
+  let hi = max(max(p00, p10), max(p01, p11));
+  let size = vec2<f32>(f32(s.w), f32(s.h));
+  if (lo.x < 0.0 || lo.y < 0.0 || hi.x >= size.x || hi.y >= size.y) { return INVALID; } // warp left the source
+  let clear = lo.x >= f32(s.clearX & 0xffffu) && hi.x <= f32(s.clearX >> 16u)
+           && lo.y >= f32(s.clearY & 0xffffu) && hi.y <= f32(s.clearY >> 16u);
+  let checkMask = params.hasMask == 1u && !clear;
+
+  let layer = i32(si);
+  let toUv = 1.0 / vec2<f32>(f32(params.maxW), f32(params.maxH));
+  let top = size - 1.0;
+  var mean = 0.0; var square = 0.0; var cov = 0.0; var k = 0u;
+  for (var y = w0; y <= -w0; y = y + params.wstep) {
+    let row = C + Y * f32(y);
+    for (var x = w0; x <= -w0; x = x + params.wstep) {
+      let xs = row + X * f32(x);
+      // Clamp to the valid region so bilinear never reaches the layer's zero pad.
+      let at = clamp(xs.xy / xs.z, vec2<f32>(0.0), top);
+      if (checkMask && maskHit(s, layer, at.x, at.y)) { return INVALID; }
+      let g = textureSampleLevel(srcTexArr, samp, (at + 0.5) * toUv, layer, 0.0).r * 255.0 - winMid;
+      let w = winW[k];
+      mean += w * g; square += w * g * g; cov += winR[k] * g;
+      k = k + 1u;
+    }
+  }
+  let vs = square - mean * mean;
+  if (vs < VAR_FLOOR) { return 2.0; } // textured reference onto a flat source → bad hypothesis
+  return 1.0 - clamp(cov / sqrt(winVar * vs), -1.0, 1.0);
 }
 
 // Any of the four source-mask texels a bilinear sample at (cu, cv) (clamped to the
@@ -493,6 +505,15 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   if (ctrl.mode == 1u) { u = 2u * gid.x + ((v + ctrl.parity) & 1u); }
   if (u >= params.refW || v >= params.refH) { return; }
   let i = v * params.refW + u;
+  if (params.hasSeed == 1u && seedDepth[i] < 0.0) {
+    if (ctrl.mode == 0u) {
+      state[i] = vec4<f32>(0.0, 0.0, 0.0, -1.0);
+      costBuf[i] = 2.0;
+      if (params.acmh == 1u) { selView[i] = 0xFFFFFFFFu; }
+    }
+    return;
+  }
+  prepareWindow(u, v);
 
   if (ctrl.mode == 0u) {
     var rng = seedRng(i, 0u, 0u, params.seed);

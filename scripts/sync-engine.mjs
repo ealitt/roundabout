@@ -48,6 +48,116 @@ const PATCHES = [
     find: "const LOADERS = { de: () => import('./de/index.js') }",
     replace: 'const LOADERS = {}',
   },
+  {
+    file: 'core/dense/depthMap.js',
+    why: 'Depth on the processor runs in our own kernel (wasm/kernels), several times faster.',
+    find: "import { computeDepthMap, planeCosts } from '../sfm/reconstruction.js'",
+    replace:
+      "import { planeCosts } from '../sfm/reconstruction.js'\nimport { computeDepthMap } from '../../../../src/engine/kernels/depth.js'",
+  },
+  {
+    file: 'core/dense/depthMap.js',
+    why: 'The same for the pass with planar priors.',
+    find: '      perturbStart: DENSE_TUNING.priorPerturbStart,',
+    replace: '      perturbStart: DENSE_TUNING.priorPerturbStart,\n      box: region,\n      cam: refCamScaled,',
+  },
+  {
+    file: 'core/dense/depthMap.js',
+    why: 'And for the pass that compares depth between photos.',
+    find: '      perturbStart: DENSE_TUNING.geomPerturbStart,',
+    replace: '      perturbStart: DENSE_TUNING.geomPerturbStart,\n      box: region,\n      cam: { R: ref.cam.R, t: ref.cam.t },',
+  },
+  {
+    file: 'workers/gpu/depthMapGpu.js',
+    why: 'The graphics card skips those pixels too.',
+    find: "import { ensureDevice, lossDetail, lossDetailSoon } from './device.js'",
+    replace:
+      "import { ensureDevice, lossDetail, lossDetailSoon } from './device.js'\nimport { skipOutside } from '../../../../src/engine/kernels/depth.js'",
+  },
+  {
+    file: 'workers/gpu/depthMapGpu.js',
+    why: 'See above.',
+    find: '    return await depthMapOnDevice(state, (r) => (owned.push(r), r), scopes, refGray, refW, refH, refK, sources, opts)',
+    replace:
+      '    const seedDepth = skipOutside(opts.seedDepth, refW, refH, refK, opts.cam, opts.box)\n' +
+      '    return await depthMapOnDevice(state, (r) => (owned.push(r), r), scopes, refGray, refW, refH, refK, sources, { ...opts, seedDepth })',
+  },
+  {
+    file: 'workers/gpu/patchmatch.wgsl',
+    why: 'The window around a pixel is prepared once, not once per plane and photo.',
+    from: '// ZNCC cost of plane (depth at (u,v), normal n) against source `si`.',
+    to: '// Any of the four source-mask texels a bilinear sample',
+    with: 'src/engine/kernels/planeCost.wgsl',
+  },
+  {
+    file: 'workers/gpu/patchmatch.wgsl',
+    why: 'See above, and the skipped pixels: a starting depth below 0.',
+    find: '  let i = v * params.refW + u;\n\n  if (ctrl.mode == 0u) {',
+    replace:
+      '  let i = v * params.refW + u;\n' +
+      '  if (params.hasSeed == 1u && seedDepth[i] < 0.0) {\n' +
+      '    if (ctrl.mode == 0u) {\n' +
+      '      state[i] = vec4<f32>(0.0, 0.0, 0.0, -1.0);\n' +
+      '      costBuf[i] = 2.0;\n' +
+      '      if (params.acmh == 1u) { selView[i] = 0xFFFFFFFFu; }\n' +
+      '    }\n' +
+      '    return;\n' +
+      '  }\n' +
+      '  prepareWindow(u, v);\n\n' +
+      '  if (ctrl.mode == 0u) {',
+  },
+  {
+    file: 'core/dense/depthMap.js',
+    why: 'The kernel skips pixels whose view never crosses the object.',
+    find: '        perturbStart: perturbStarts[li],',
+    replace: '        perturbStart: perturbStarts[li],\n        box: region,\n        cam: refCamScaled,',
+  },
+  {
+    file: 'core/features/bruteforce.js',
+    why: 'Descriptors stored as bytes are compared as bytes, with the same matches in a third of the time.',
+    find: '  await ensureWasm()\n  const raw = match_descriptors(',
+    replace: '  const raw = (await matchBytes(descA, descB, { dim, ratioThreshold, crossCheck })) ?? (await ensureWasm(), match_descriptors)(',
+  },
+  {
+    file: 'core/features/bruteforce.js',
+    why: 'See above.',
+    find: "import { descriptorsAsFloat } from './siftDescriptors.js'",
+    replace: "import { descriptorsAsFloat } from './siftDescriptors.js'\nimport { matchBytes } from '../../../../src/engine/kernels/matching.js'",
+  },
+  {
+    file: 'core/features/sift.js',
+    why: 'Keypoints on the graphics card where that is faster (src/engine/sift).',
+    find: 'export async function detectSift(data, width, height, options = {}) {',
+    replace:
+      'export async function detectSift(data, width, height, options = {}) {\n' +
+      '  return (await siftOnGpu(data, width, height, { subpixel: SIFT_TUNING.siftSubpixel, ...options }, detectOnCpu)) ?? detectOnCpu(data, width, height, options)\n' +
+      '}\n\n' +
+      'async function detectOnCpu(data, width, height, options = {}) {',
+  },
+  {
+    file: 'core/features/sift.js',
+    why: 'See above.',
+    find: "import { SIFT_TUNING } from '../tuning.js'",
+    replace: "import { SIFT_TUNING } from '../tuning.js'\nimport { siftOnGpu } from '../../../../src/engine/sift/siftGpu.js'",
+  },
+  {
+    file: 'core/tuning.js',
+    why: 'One map per worker instead of one map over all cores: no waiting between threads.',
+    find: '  cpuDepthThreads: true,',
+    replace: '  cpuDepthThreads: false,',
+  },
+  {
+    file: 'workers/computeClient.js',
+    why: 'The page sits idle during a build, so a small computer lends every core; a big one more than eight.',
+    find: 'Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1))',
+    replace: 'poolLimit(navigator.hardwareConcurrency || 4)',
+  },
+  {
+    file: 'workers/computeClient.js',
+    why: 'See above.',
+    find: 'export const MAX_POOL_SIZE =',
+    replace: 'const poolLimit = (cores) => Math.max(1, cores <= 4 ? cores : Math.min(14, cores - 1))\nexport const MAX_POOL_SIZE =',
+  },
 ]
 
 const args = process.argv.slice(2)
@@ -72,8 +182,11 @@ const SPEC = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|new\s+URL\(\s*)(['"])([^
 
 const patched = (file, text) => {
   for (const p of PATCHES.filter((p) => join(src, p.file) === file)) {
-    if (!text.includes(p.find)) throw new Error(`Patch no longer fits ${p.file}: ${p.why}`)
-    text = text.replace(p.find, p.replace)
+    // Either `find` → `replace`, or everything from `from` up to `to` → our own file `with`.
+    const a = text.indexOf(p.find ?? p.from)
+    const b = p.find ? a + p.find.length : text.indexOf(p.to, a)
+    if (a < 0 || b < 0) throw new Error(`Patch no longer fits ${p.file}: ${p.why}`)
+    text = text.slice(0, a) + (p.replace ?? readFileSync(join(root, p.with), 'utf8')) + text.slice(b)
   }
   return text
 }
@@ -90,6 +203,8 @@ while (queue.length) {
   const text = patched(file, readFileSync(file, 'utf8')).replace(/^\s*\/\/.*$/gm, '')
   for (const [, , raw] of text.matchAll(SPEC)) {
     const spec = raw.split('?')[0]
+    // Our own code, reached by a patch.
+    if (spec.includes('/../src/engine/')) continue
     if (/^[./]/.test(spec)) {
       // wasm-bindgen-rayon's helper imports its own package folder.
       const hit = locate(file, spec)
@@ -116,7 +231,7 @@ for (const file of [...seen].sort()) {
   const rel = relative(up, file)
   const to = join(out, rel)
   mkdirSync(dirname(to), { recursive: true })
-  if (extname(file) === '.js') writeFileSync(to, patched(file, readFileSync(file, 'utf8')))
+  if (['.js', '.wgsl'].includes(extname(file))) writeFileSync(to, patched(file, readFileSync(file, 'utf8')))
   else cpSync(file, to)
   bytes += statSync(to).size
 }

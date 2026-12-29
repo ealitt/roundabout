@@ -1,5 +1,6 @@
 import init, { detect_sift } from '../../wasm/detection/sift.js'
 import { SIFT_TUNING } from '../tuning.js'
+import { siftOnGpu } from '../../../../src/engine/sift/siftGpu.js'
 
 // SIFT detector wasm wrapper — the classic counterpart of learnedDetect.js. Pure:
 // takes an RGBA raster (pixel decoding is the caller's job — OffscreenCanvas in
@@ -32,6 +33,10 @@ function ensureWasm() {
  * @returns {Promise<{ flat: Float32Array, ms: number }>}
  */
 export async function detectSift(data, width, height, options = {}) {
+  return (await siftOnGpu(data, width, height, { subpixel: SIFT_TUNING.siftSubpixel, ...options }, detectOnCpu)) ?? detectOnCpu(data, width, height, options)
+}
+
+async function detectOnCpu(data, width, height, options = {}) {
   const {
     contrastThreshold = 0.01,
     maxKeypoints = 5000,

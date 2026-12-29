@@ -3,7 +3,8 @@
 // its GPU↔CPU validation), the per-map speckle filter, quality presets and Stage A's
 // knobs (depthMapSettings). The cross-view filter that follows is geomFilter.js.
 
-import { computeDepthMap, planeCosts } from '../sfm/reconstruction.js'
+import { planeCosts } from '../sfm/reconstruction.js'
+import { computeDepthMap } from '../../../../src/engine/kernels/depth.js'
 import { DENSE_TUNING } from '../tuning.js'
 import { normalizeRegion } from '../products/region.js'
 import { viewIndex, positionsInRegion } from './sparseInput.js'
@@ -489,6 +490,8 @@ export async function depthMapForImage(
         bestK,
         seed: (baseSeed ^ (li * 0x9e3779b1)) >>> 0,
         perturbStart: perturbStarts[li],
+        box: region,
+        cam: refCamScaled,
         sigmaSpatial,
         sigmaColor,
         viewSelection: settings.viewSelection === 'acmh' ? 'acmh' : 'bestk',
@@ -549,6 +552,8 @@ export async function depthMapForImage(
       bestK,
       seed: (baseSeed ^ 0x2545f491) >>> 0,
       perturbStart: DENSE_TUNING.priorPerturbStart,
+      box: region,
+      cam: refCamScaled,
       sigmaSpatial,
       sigmaColor,
       viewSelection: settings.viewSelection === 'acmh' ? 'acmh' : 'bestk',
@@ -687,6 +692,8 @@ export async function geomDepthMapForImage(
       bestK,
       seed: ((ref.width * 73856093) ^ (ref.height * 19349663) ^ 0x5bd1e995) >>> 0,
       perturbStart: DENSE_TUNING.geomPerturbStart,
+      box: region,
+      cam: { R: ref.cam.R, t: ref.cam.t },
       sigmaSpatial: numOpt(settings.bilateralSigmaSpatial, Math.min(5, Math.max(1, window)), { positive: true }),
       sigmaColor,
       viewSelection: settings.viewSelection === 'acmh' ? 'acmh' : 'bestk',

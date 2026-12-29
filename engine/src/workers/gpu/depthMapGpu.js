@@ -9,6 +9,7 @@
 // A/B the final cost against the CPU reference at the GPU's own (depth, normal).
 
 import { ensureDevice, lossDetail, lossDetailSoon } from './device.js'
+import { skipOutside } from '../../../../src/engine/kernels/depth.js'
 import { writeBufferChunked, writeR8TextureLayerChunked } from './upload.js'
 import { refineScale } from '../../core/dense/refineSchedule.js'
 import { DENSE_TUNING } from '../../core/tuning.js'
@@ -131,7 +132,8 @@ export async function computeDepthMapGPU(refGray, refW, refH, refK, sources, opt
       needsDrain.delete(state.device)
       await state.device.queue.onSubmittedWorkDone().catch(() => {})
     }
-    return await depthMapOnDevice(state, (r) => (owned.push(r), r), scopes, refGray, refW, refH, refK, sources, opts)
+    const seedDepth = skipOutside(opts.seedDepth, refW, refH, refK, opts.cam, opts.box)
+    return await depthMapOnDevice(state, (r) => (owned.push(r), r), scopes, refGray, refW, refH, refK, sources, { ...opts, seedDepth })
   } catch (err) {
     needsDrain.add(state.device)
     // Name why the browser dropped the device, when it did, in the error the log shows.
