@@ -1,10 +1,12 @@
 # First message for a new Claude Code session
 
-Paste this into a session opened in a clone of this repository.
+Paste this into a new session. An empty folder is fine: it starts by cloning the repository.
 
 ---
 
-This repository is Roundabout, a browser app that turns photos or a video of a small object into a printable 3D model. It is for my fabrication class: students on Mac and Windows, no install, nothing technical. It is built on WebSfM's engine (MIT), copied into `engine/`.
+If this folder is empty, first clone https://github.com/ealitt/roundabout into it (private, my GitHub account).
+
+The repository is Roundabout, a browser app that turns photos or a video of a small object into a printable 3D model. It is for my fabrication class: students on Mac and Windows, no install, nothing technical. It is built on WebSfM's engine (MIT), copied into `engine/`.
 
 Read these first, in this order: `CLAUDE.md`, `docs/BUILD_GUIDE.md`, `AGENTS.md`, and the skill in `.claude/skills/calm-layout/SKILL.md`. The guide has the research on PhotoCatch, the plan for the fork, the reasons behind each choice, the test results so far, and what is left.
 
