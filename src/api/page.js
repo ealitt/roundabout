@@ -163,6 +163,7 @@ const api = {
   status: () => ({
     state: app.reading ? 'reading' : app.screen === 'building' ? 'building' : app.problem ? 'problem' : app.screen === 'result' ? 'ready' : 'idle',
     stage: app.progress?.stage ?? null,
+    doing: app.progress?.note || null,
     percent: Math.floor(100 * (app.progress?.fraction ?? app.reading?.fraction ?? 0)),
     scan: app.scan?.id ?? null,
     model: app.buildId,

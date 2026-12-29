@@ -54,7 +54,7 @@ const stop = () => {
       </OrbitRing>
       <h2 class="sr" aria-live="polite">{{ stages[now]?.label }}</h2>
       <ol class="stages">
-        <li v-for="(s, i) in stages" :key="s.id" :class="{ now: i === now, done: i < now }">{{ s.label }}</li>
+        <li v-for="(s, i) in stages" :key="s.id" :class="{ now: i === now, done: i < now }">{{ s.label }}<span v-if="i === now && app.progress.note" class="small soft doing num">{{ app.progress.note }}</span></li>
       </ol>
       <p class="small soft">{{ level.label }} quality. Keep this tab open. Other tabs slow it down.</p>
       <button class="button" :disabled="stopping" @click="stop">{{ stopping ? 'Stopping' : 'Stop' }}</button>
@@ -76,6 +76,7 @@ const stop = () => {
 .stages li::before { content: ''; position: absolute; left: 2px; top: 0.5em; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--line); }
 .stages .done::before { background: var(--mat); border-color: var(--mat); }
 .stages .now { color: var(--ink); font-weight: 650; }
+.doing { display: block; font-weight: 400; }
 .stages .now::before { border-color: var(--mark); background: var(--mark); }
 @media (prefers-reduced-motion: no-preference) {
   .stages .now::before { animation: beat 1.4s ease-in-out infinite alternate; }

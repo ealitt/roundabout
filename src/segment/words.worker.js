@@ -6,18 +6,14 @@ let ready = null
 async function open({ model, gpu, base }) {
   ready ??= (async () => {
     env.backends.onnx.wasm.wasmPaths = `${base}ort/`
+    env.backends.onnx.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(6, (navigator.hardwareConcurrency ?? 2) - 1)) : 1
     env.cacheKey = 'models-v1'
     // The settings files are small; the model itself is one file of about 190 MB.
     env.fetch = (url, init) => (/\.onnx(_data)?(\?|$)/.test(String(url)) && !new Headers(init?.headers).has('range') ? steadyFetch(url, { onFraction: (f) => self.postMessage({ progress: f }) }) : fetch(url, init))
-    const sizes = new Map()
-    const progress_callback = (p) => {
-      if (p.status !== 'progress' || !p.total) return
-      sizes.set(p.file, [p.loaded, p.total])
-      const [got, all] = [...sizes.values()].reduce((s, [a, b]) => [s[0] + a, s[1] + b], [0, 0])
-      self.postMessage({ progress: got / all })
-    }
     const processor = await AutoProcessor.from_pretrained(model)
-    const load = (device, dtype) => AutoModelForZeroShotObjectDetection.from_pretrained(model, { device, dtype, progress_callback })
+    // Finding one large thing needs no fine detail, and the processor takes minutes at full size.
+    if (!gpu) processor.image_processor.size = { shortest_edge: 448, longest_edge: 746 }
+    const load = (device, dtype) => AutoModelForZeroShotObjectDetection.from_pretrained(model, { device, dtype })
     const net = gpu ? await load('webgpu', 'q4f16').catch(() => load('wasm', 'uint8')) : await load('wasm', 'uint8')
     return { processor, net }
   })()

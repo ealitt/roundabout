@@ -5,6 +5,7 @@ import { exifOf } from './exif.js'
 import { ScanError } from '../engine/errors.js'
 
 const sound = (m) => m.sure > 0.5 && shareOf(m) > 0.001 && shareOf(m) < 0.92
+const LOADING = 'Loading the outline tools, only this first time'
 const evenly = (list, n) => (list.length <= n ? list : Array.from({ length: n }, (_, i) => list[Math.floor(((i + 0.5) * list.length) / n)]))
 
 /**
@@ -16,7 +17,7 @@ export async function cutOut({ hint, files, names, first, look, onFraction, canc
   const guard = () => {
     if (cancelled()) throw new ScanError('cancelled')
   }
-  const { gpu } = await openSam((f) => onFraction(f * 0.15)).catch((err) => {
+  const { gpu } = await openSam((f) => onFraction(f * 0.15, f < 1 ? LOADING : '')).catch((err) => {
     throw new ScanError('no-model', err?.message)
   })
   guard()
@@ -30,9 +31,11 @@ export async function cutOut({ hint, files, names, first, look, onFraction, canc
     masks[hint.photo] = m
     prompts = (await look(masks, true)).prompts ?? []
   } else if (hint.by === 'word') {
-    const some = evenly(names, gpu ? 6 : 4)
+    const some = evenly(names, gpu ? 6 : 3)
+    const looking = (i) => `Looking for “${hint.word}”, photo ${i + 1} of ${some.length}`
     for (const [i, name] of some.entries()) {
-      const [best] = await findWord({ file: files.get(name), word: hint.word, onFraction: (f) => onFraction(0.15 + 0.2 * f) }).catch((err) => {
+      if (i) onFraction(0.35 + (0.15 * i) / some.length, looking(i))
+      const [best] = await findWord({ file: files.get(name), word: hint.word, onFraction: (f) => onFraction(0.15 + 0.2 * f, f < 1 ? LOADING : looking(i)) }).catch((err) => {
         throw new ScanError('no-model', err?.message)
       })
       guard()
@@ -40,7 +43,6 @@ export async function cutOut({ hint, files, names, first, look, onFraction, canc
         const m = await outline({ key: name, file: files.get(name), box: best.box })
         if (sound(m)) masks[name] = m
       }
-      onFraction(0.35 + (0.15 * (i + 1)) / some.length)
     }
     if (!Object.keys(masks).length) throw new ScanError('no-word', `no photo showed “${hint.word}”`)
     prompts = (await look(masks, Object.keys(masks).length < 3)).prompts ?? []
@@ -50,10 +52,10 @@ export async function cutOut({ hint, files, names, first, look, onFraction, canc
   for (const round of [0, 1]) {
     const todo = evenly(prompts.filter((p) => !masks[p.name] && files.has(p.name)), Math.max(0, most - Object.keys(masks).length))
     for (const [i, p] of todo.entries()) {
+      onFraction(start + ((1 - start) * (round + i / todo.length)) / 2, `Outlining photo ${i + 1} of ${todo.length}`)
       const m = await outline({ key: p.name, file: files.get(p.name), box: p.box, points: p.points, loose: true })
       guard()
       if (sound(m)) masks[p.name] = m
-      onFraction(start + ((1 - start) * (round + (i + 1) / todo.length)) / 2)
     }
     if (hint.by === 'auto' || Object.keys(masks).length >= most) break
     if (!round) prompts = (await look(masks, false)).prompts ?? []

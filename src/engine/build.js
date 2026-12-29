@@ -89,7 +89,7 @@ export async function buildModel({ source, level, fromVideo, lidar = null, optio
     guard()
     if (!raw.focus) throw new ScanError('no-cameras')
 
-    onStep({ step: 'clean', fraction: 0.2 })
+    onStep(wantsCut && !masks ? { step: 'cut' } : { step: 'clean', fraction: 0.2 })
     const prepare = (more) => {
       const cloud = { count: raw.cloud.count, pos: raw.cloud.pos.slice(), nrm: raw.cloud.nrm.slice(), col: raw.cloud.col?.slice() ?? null }
       return geometry('prepareObject', { cloud, cameras: raw.cameras, focus: raw.focus, ...shape, fill: !!source && level.fill !== false, ...more }, [cloud.pos.buffer, cloud.nrm.buffer])
@@ -104,7 +104,7 @@ export async function buildModel({ source, level, fromVideo, lidar = null, optio
           names: raw.cameras.map((c) => c.name),
           first: ready,
           look: (some, seen) => prepare({ masks: some, seen, ask: true }),
-          onFraction: (f) => onStep({ step: 'cut', fraction: f }),
+          onFraction: (f, note) => onStep({ step: 'cut', fraction: f, note }),
           cancelled,
         })
         guard()
