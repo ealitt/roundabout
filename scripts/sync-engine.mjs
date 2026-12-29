@@ -17,6 +17,7 @@ const out = join(root, 'engine')
 
 // What our own code imports from the engine. Everything they reach comes along.
 const ENTRIES = [
+  'core/sfm/relativePlacement.js',
   'stores/useProjectsStore.js',
   'stores/useImagesStore.js',
   'stores/useSensorsStore.js',
@@ -42,6 +43,57 @@ const ENTRIES = [
 
 // Text replacements, checked: a sync fails if upstream changed under one of them.
 const PATCHES = [
+  {
+    file: 'workers/gpu/device.js',
+    why: 'A graphics card that never answers is given up after a while (src/engine/watch.js).',
+    find: "let devicePromise = null",
+    replace: "import { cardIsSilent, heed, watchDevice } from '../../../../src/engine/watch.js'\n\nlet devicePromise = null",
+  },
+  {
+    file: 'workers/gpu/device.js',
+    why: 'As above.',
+    find: "  if (!isGpuAvailable()) return Promise.resolve(null)",
+    replace: "  if (!isGpuAvailable() || cardIsSilent()) return Promise.resolve(null)",
+  },
+  {
+    file: 'workers/gpu/device.js',
+    why: 'As above.',
+    find: "const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })",
+    replace: "const adapter = await heed(navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }))",
+  },
+  {
+    file: 'workers/gpu/device.js',
+    why: 'As above.',
+    find: "const device = await adapter.requestDevice({ requiredLimits })",
+    replace: "const device = watchDevice(await heed(adapter.requestDevice({ requiredLimits })))",
+  },
+  {
+    file: 'stores/matching/matchAll.js',
+    why: 'Which photos to compare is settled on their largest features (src/engine/sparse/shortlist.js).',
+    find: "import { descriptorLoader, selectRetrievalPairs } from './retrievalRun.js'",
+    replace: "import { shortlistPairs } from '../../../../src/engine/sparse/shortlist.js'",
+  },
+  {
+    file: 'stores/matching/matchAll.js',
+    why: 'As above.',
+    find: `      return selectRetrievalPairs(ready, {
+        neighbors: k,
+        extra,
+        loadDescriptors: descriptorLoader({
+          projectId: projects.currentProjectId,
+          persisting: projects.isPersisting,
+        }),`,
+    replace: `      return shortlistPairs(ready, {
+        neighbors: k,
+        projectId: projects.currentProjectId,
+        persisting: projects.isPersisting,`,
+  },
+  {
+    file: 'core/sfm/singleModel.js',
+    why: 'The model grows on our own schedule (src/engine/sparse): votes, points from all views, full solves until settled.',
+    find: "import { registerImages } from './register.js'",
+    replace: "import { growModel as registerImages } from '../../../../src/engine/sparse/grow.js'",
+  },
   {
     file: 'workers/ops/depthMapFinish.js',
     why: 'Background glued to the outline of the object is taken off by its color.',

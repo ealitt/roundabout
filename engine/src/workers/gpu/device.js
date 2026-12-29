@@ -5,6 +5,8 @@
 // pure/DOM-free). Returns null whenever GPU is unavailable so callers can fall
 // back to the WASM path.
 
+import { cardIsSilent, heed, watchDevice } from '../../../../src/engine/watch.js'
+
 let devicePromise = null
 // The browser's reason for the last device it lost ({ reason, message }), kept after the
 // device itself is dropped, so a later error can say why the GPU went away.
@@ -42,7 +44,7 @@ export function isGpuAvailable() {
 const RETRY_AFTER_MS = 30_000
 let failedAt = 0
 export function ensureDevice({ now = Date.now } = {}) {
-  if (!isGpuAvailable()) return Promise.resolve(null)
+  if (!isGpuAvailable() || cardIsSilent()) return Promise.resolve(null)
   if (devicePromise && failedAt && now() - failedAt >= RETRY_AFTER_MS) devicePromise = null
   if (!devicePromise) {
     failedAt = 0
@@ -56,7 +58,7 @@ export function ensureDevice({ now = Date.now } = {}) {
 
 async function initDevice() {
   try {
-    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
+    const adapter = await heed(navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }))
     if (!adapter) return null
 
     // Ask for the adapter's *maximum* buffer limits. The defaults (128 MiB
@@ -74,7 +76,7 @@ async function initDevice() {
       const v = adapter.limits?.[k]
       if (typeof v === 'number') requiredLimits[k] = v
     }
-    const device = await adapter.requestDevice({ requiredLimits })
+    const device = watchDevice(await heed(adapter.requestDevice({ requiredLimits })))
     lastLoss = null // a new device: an earlier loss no longer explains its errors
 
     // Drop the cached promise if this device is lost, so ensureDevice() re-inits.

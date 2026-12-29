@@ -24,6 +24,7 @@ export async function cutOut({ hint, files, names, first, look, onFraction, canc
   // About a quarter of a second each on a graphics card, eight seconds without one.
   const most = gpu ? 32 : 10
   const masks = {}
+  const shaky = [] // word outlines the model was not sure of: a start, but not to be kept
   let prompts = first.prompts ?? []
   if (hint.by === 'photo' && files.has(hint.photo)) {
     const m = await outline({ key: hint.photo, file: files.get(hint.photo), points: hint.points, not: hint.not ?? [], whole: hint.points.length === 1 })
@@ -31,7 +32,7 @@ export async function cutOut({ hint, files, names, first, look, onFraction, canc
     masks[hint.photo] = m
     prompts = (await look(masks, true)).prompts ?? []
   } else if (hint.by === 'word') {
-    const some = evenly(names, gpu ? 6 : 3)
+    const some = evenly(names, gpu ? 6 : 4)
     const looking = (i) => `Looking for “${hint.word}”, photo ${i + 1} of ${some.length}`
     for (const [i, name] of some.entries()) {
       if (i) onFraction(0.35 + (0.15 * i) / some.length, looking(i))
@@ -42,6 +43,7 @@ export async function cutOut({ hint, files, names, first, look, onFraction, canc
       if (best) {
         const m = await outline({ key: name, file: files.get(name), box: best.box })
         if (sound(m)) masks[name] = m
+        if (sound(m) && m.sure < 0.9) shaky.push(name)
       }
     }
     if (!Object.keys(masks).length) throw new ScanError('no-word', `no photo showed “${hint.word}”`)
@@ -57,8 +59,11 @@ export async function cutOut({ hint, files, names, first, look, onFraction, canc
       guard()
       if (sound(m)) masks[p.name] = m
     }
-    if (hint.by === 'auto' || Object.keys(masks).length >= most) break
-    if (!round) prompts = (await look(masks, false)).prompts ?? []
+    if (hint.by === 'auto' || (Object.keys(masks).length >= most && !shaky.length)) break
+    if (round) break
+    // By now the points say where the object is. Photos the word gave a torn outline get a new one.
+    if (Object.keys(masks).length - shaky.length >= 3) for (const name of shaky) delete masks[name]
+    prompts = (await look(masks, false)).prompts ?? []
   }
   return masks
 }

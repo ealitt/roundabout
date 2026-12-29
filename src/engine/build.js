@@ -111,11 +111,10 @@ export async function buildModel({ source, level, fromVideo, lidar = null, optio
         const cut = await prepare({ masks })
         // Outlines that contradict the points are worse than none.
         if (cut.report.cut) ready = cut
-        else if (cutout.by !== 'auto') throw new ScanError('no-pick')
         extra = { ...extra, cutout: cut.report.cut ? Object.keys(masks).length : 0 }
       } catch (err) {
-        // Nobody asked for this outline by name, so the build goes on without it.
-        if (stopped || cutout.by !== 'auto') throw err
+        // The photos are matched and measured by now: a model without the outline beats none.
+        if (stopped) throw err
         extra = { ...extra, cutout: 0, cutoutWhy: [err?.code, err?.detail ?? err?.message].filter(Boolean).join(': ') }
       } finally {
         stopSegment()

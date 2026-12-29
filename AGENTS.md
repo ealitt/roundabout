@@ -56,8 +56,8 @@ photo measured, such as a plain top. Off by default. `run_scan` takes `cutout`:
 | `{ "photo": key, "points": [[0.5, 0.4]] }` | The surest way. `plan_scan` with `showItems` lists keys, `view_photo` shows one photo, points are [across, down] from 0 to 1. Add `not` for points that are not the object |
 | `{ "word": "clay pot" }` | You know what it is. One or two English words. Loads about 195 MB more from Hugging Face the first time |
 
-If `auto` fails, the build goes on without outlines and the report says so. With `photo` or
-`word` it stops with a problem instead. Add `objectTurned: true` when the camera stood still
+If the outline fails, the build goes on without it: `outlinesUsed` is missing, `cutoutFailed`
+says why, and `advice` says what to do. Add `objectTurned: true` when the camera stood still
 and the object was turned. Without a graphics card, outlines add about two minutes.
 
 ## The full set of controls
@@ -82,6 +82,7 @@ level. Leave them alone unless a level gave a result you can name a fault in:
 | `tableRemoved` false | No flat surface was found under the object | `crop_model` with `height: [0.05, 1]`, look, adjust |
 | Advice says "a thin wall" | A whole side was never seen | Photos or a walk around the missing side |
 | `unseenShare` over 0.35 | Much of the surface is guessed, often a side or a top with no detail | Look at the picture, then more photos of that part, or one level higher |
+| `doing` in the status shows the same count for over two minutes | The computer is slow, or the graphics card went quiet. After a minute of silence the processor takes over by itself | Wait. If nothing moves for five minutes, `cancel_build` and run it once more |
 | `closed` false | Open edges | Build again with `flatBase: true`, or let the slicer repair it |
 | Problem "There isn't enough detail to follow" | Shiny, clear or plain object | Matte spray, tape marks, a patterned mat, new photos |
 | Problem about memory | Too much for this device | One level lower, close other tabs |

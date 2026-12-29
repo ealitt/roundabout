@@ -4,6 +4,10 @@
 third-party parts. Keep `engine/LICENSE`, `engine/THIRD_PARTY.md`, `engine/licenses/` and
 `engine/src/wasm/third-party.json` with any copy of this project or its build.
 
+The order of work in `src/engine/sparse/` follows ideas in the published design notes of Spirula
+Studio (github.com/harry7557558/spirula-studio), which follow COLMAP. The code is this
+project's own; none of theirs, which is under the GPL, is in here.
+
 Interface type: Hanken Grotesk, SIL Open Font License 1.1 (`@fontsource-variable/hanken-grotesk`).
 Other packages are listed in `package.json`, each under its own license.
 

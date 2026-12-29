@@ -182,7 +182,7 @@ const api = {
     if (!r.check?.closed) advice.push('The surface is not closed. Build again with flatBase, or repair it in the slicer.')
     if (stats.shell) advice.push('Large parts were never seen, so the model is a thin wall of what was seen, not a full body. Photos from the missing sides would fix that.')
     if (stats.eased) advice.push(`This is less detailed than the level can be: ${stats.eased}. ${/storage/.test(stats.eased) ? 'Delete old scans to make room.' : 'Close other tabs, or raise the memory control on a computer with plenty.'}`)
-    if (stats.cutout === 0) advice.push('The object’s outline could not be found by itself, so it was not used. Point at the object with cutout: { photo, points }.')
+    if (stats.cutout === 0) advice.push(`The outline was not used: ${/^no-word/.test(stats.cutoutWhy) ? 'nothing matched that word' : /^no-model/.test(stats.cutoutWhy) ? 'the outline tools did not load' : 'it did not fit the object in the other photos'}. The model was made without it. Point at the object with cutout: { photo, points }, or crop it.`)
     if (stats.lidar === 'no match') advice.push('The photos did not line up with the LiDAR positions, so LiDAR set no size here.')
     if (r.units !== 'mm') advice.push('No real size is set. Ask the person for one measured length, then call setSize. Do not guess it.')
     if (!advice.length) advice.push('Ready to export.')

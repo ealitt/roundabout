@@ -30,9 +30,16 @@ import { focusOf, spreadViews } from '../geometry/cameras.js'
 import { toBytes } from '../geometry/finish.js'
 import { graphicsCard } from './device.js'
 import { ScanError } from './errors.js'
+import { SHORTLIST } from './sparse/shortlist.js'
 import { COARSE, guessedShare, isBalloon, isTangled, NEAR, surfaceSettings } from './surface.js'
 
 const PROJECT_NAME = 'roundabout-build'
+
+/** Something that moves under every step, so that a slow one is seen to be working. */
+function noteFor(step, f, photos) {
+  if (['photos', 'features', 'depth'].includes(step) && photos) return `${Math.min(photos, Math.round(f * photos))} of ${photos} photos`
+  return f > 0 ? `${Math.floor(Math.min(1, f) * 100)}%` : ''
+}
 let core = null
 
 function boot() {
@@ -157,8 +164,9 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
   c.projects.endSwitch()
 
   let step = 'photos'
+  let mapped = 0
   const stops = [
-    watch(pipeline.progressFraction, (f) => onStep({ step, fraction: f })),
+    watch(pipeline.progressFraction, (f) => onStep({ step, fraction: f, note: noteFor(step, f, step === 'depth' ? mapped : images.images.length) })),
     watch(
       () => recon.liveSparse,
       (live) => live && onLive?.(snapshot(live)),
@@ -201,8 +209,10 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
       await pipeline.runMatch({
         matcher: 'bruteforce',
         ...MATCH_DEFAULTS,
-        // Video frames come in order. A set of photos is compared in full while that is quick.
+        // Video frames come in order. Up to 100 photos, every pair is tried on a sample first; more
+        // go through our shortlist (sparse/shortlist.js).
         strategy: fromVideo ? 'sequential' : n <= 100 ? 'exhaustive' : 'retrieval',
+        retrievalNeighbors: SHORTLIST.partners,
         sequentialOverlap: 8,
         sequentialLoopClosure: !!fromVideo || level.match?.strategy === 'sequential',
         ...level.match,
@@ -227,6 +237,7 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
 
     // Depth maps are the slow part, so past `maps` only the views that add the most get one.
     const keep = new Set(spreadViews(cameras, level.maps))
+    mapped = keep.size
     const rest = images.images.filter((i) => !keep.has(i.uuid)).map((i) => i.id)
     if (rest.length) images.setImagesEnabled(rest, false)
 

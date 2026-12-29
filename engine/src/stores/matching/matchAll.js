@@ -33,7 +33,7 @@ import { computeSourceOf } from '../../utils/image.js'
 import { laterPassSpan, pairPassEnd, spanFraction } from '../../core/features/matchProgress.js'
 import { matchSteps } from '../../core/runSteps.js'
 import { sequentialPairs } from '../../core/features/sequentialPairs.js'
-import { descriptorLoader, selectRetrievalPairs } from './retrievalRun.js'
+import { shortlistPairs } from '../../../../src/engine/sparse/shortlist.js'
 import { spreadExtras } from '../../core/features/retrieval.js'
 import { findRigs, rigMembership, rigPairs, rigSummary } from '../../core/sensors/rig.js'
 import { isImageEnabled } from '../../core/imageEnabled.js'
@@ -656,13 +656,10 @@ export function createMatchAll({
     let retrievalRan = false // the step list names the search when it ran
     const similarPairs = (k, extra = 0) => {
       retrievalRan = true
-      return selectRetrievalPairs(ready, {
+      return shortlistPairs(ready, {
         neighbors: k,
-        extra,
-        loadDescriptors: descriptorLoader({
-          projectId: projects.currentProjectId,
-          persisting: projects.isPersisting,
-        }),
+        projectId: projects.currentProjectId,
+        persisting: projects.isPersisting,
         log,
         isCancelled: () => !!shouldCancel?.(),
         onProgress: (f) =>

@@ -23,6 +23,12 @@ const exportNote = ref('')
 
 const model = computed(() => current.value.model)
 const stats = computed(() => current.value.stats)
+const noOutline = computed(() => {
+  const why = stats.value.cutoutWhy ?? ''
+  if (/^no-word/.test(why)) return 'Nothing in the photos matched that word, so this model was made without an outline. Crop it, or go back and point at the object.'
+  if (/^no-model/.test(why)) return 'The outline tools didn’t load, so this model was made without an outline. Check your connection before you build again.'
+  return 'The outline didn’t fit the object, so this model was made without it. Crop it, or go back and point at the object.'
+})
 const level = computed(() => getQuality(model.value.quality))
 const sized = computed(() => edits.version >= 0 && !!model.value.edits.mmPerUnit)
 const size = computed(() => result.value?.check?.size ?? [0, 0, 0])
@@ -227,7 +233,7 @@ const example = computed(() => getExample(app.scan?.example))
         </dl>
         <p v-if="/storage/.test(stats.eased)" class="small note">This browser had too little storage room for {{ level.label }}, so the depth pictures were made smaller. Make room under Storage on the first screen, or leave the private window, and build again.</p>
         <p v-else-if="stats.eased" class="small note">Built with less detail than {{ level.label }} can have, to fit in memory. Close other tabs, or raise Memory to use under Advanced.</p>
-        <p v-if="stats.cutout === 0" class="small note">The outline couldn’t be found by itself, so this model was made without it. Go back and point at the object.</p>
+        <p v-if="stats.cutout === 0" class="small note">{{ noOutline }}</p>
         <PhotoCredit v-if="example" :example="example">{{ example.size }} Keep this credit if you share the model.</PhotoCredit>
         <button class="button" @click="again">Build at another quality</button>
         <label v-if="app.scan.builds.length > 1" class="stack tight"><span class="small">Models of this scan</span>

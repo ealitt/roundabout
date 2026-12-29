@@ -107,7 +107,7 @@ These are first values. Tune them on real laptops (section 9), and change only t
 ## 6. How a build works
 
 ```
-photos ─ choose ─ features ─ matching ─ cameras ─ depth ─ points      WebSfM
+photos ─ choose ─ features ─ matching ─ cameras ─ depth ─ points      WebSfM (cameras: our order of work)
                                                               │
         find the table ─ keep the object ─ add an underside ◄─┘       src/geometry
                               │
@@ -141,6 +141,50 @@ files behind; the next visit clears them, unless a build runs in another tab (`r
 lock). `src/store/room.js` measures and clears what the app keeps: scans, outline models and
 leftovers. It touches only this app's own data, since every page on the same github.io
 address shares one browser storage.
+
+### Finding where the photos were taken
+
+WebSfM's solvers stay (relative pose, pose from points, bundle adjustment). The order of work
+around them is ours (`src/engine/sparse/`), after the design notes that Spirula Studio publishes
+for its own version, which in turn follow COLMAP:
+
+- **Which photos to compare** (`shortlist.js`, past 100 photos): two rounds on each photo's largest features, then the best 32 partners of each photo. Up to 100 photos, WebSfM's quick test of every pair does the same job faster.
+- **Which photo next** (`spread.js`): the one whose known points cover most of its picture, ranked again after every photo. A pose from points in one corner is weak, however many there are.
+- **Which point a feature is** (`grow.js`): the photos that know the feature vote. A tie waits.
+- **When a pose counts**: at least 15 points fit, and a quarter of those that the pose could see at all. Three tries per photo, and three more once the model has settled.
+- **Points from all photos that see them** (`points.js`): every pair of views proposes, most agreement wins, wrong matches fall out.
+- **Solving**: the six closest photos after each one, everything when the model has grown by half. Photos that a solve leaves nearly without points go back in the pool.
+- **A photo that shares nothing with the model yet** can still be placed by two neighbors, or by one and three known points.
+
+Measured on nine photo sets at Preview, on four cores with no graphics card. The old order of
+work is WebSfM's own:
+
+| Photos given | Placed before | Placed now | Time for this step, all nine sets |
+|---|---|---|---|
+| All, up to 80 | 621 of 632 | 622 of 632 | 85 s before, 95 s now |
+| 30 | 167 of 270 | 176 of 270 | 55 s before, 48 s now |
+| 20 | 73 of 180 | 86 of 180 | 53 s before, 48 s now |
+
+So the gain is in thin sets, and a full set takes about a second longer. Two sets did not gain:
+a skull stays at 4 of 30 and 0 of 20, and the axe went from 4 to 3 of 20. On most sets the photos land within
+1% of where the full set puts them. The axe, filmed in two passes that share little, is the weak
+one: the two versions disagree there. Runs at twice the picture size agree with 40 and 44 of the
+new positions, and with 33 and 34 of the old. There is no surveyed truth for any of these sets.
+
+The hound's model did not gain. In three pairs of builds (60, 50 and 40 photos) its middle error
+was 0.46, 0.47 and 0.47% of its height, against 0.43, 0.44 and 0.47% before, in the same time. The
+difference sits at its feet, where the plinth is taken away. *Next:* find out why.
+
+With 116 photos, the shortlist compares 989 of 6,670 pairs. Matching then took 30 s, against 42 s
+with WebSfM's similar-photo search and 28 s for its test of every pair, so it pays off only with
+more photos than that.
+
+No code came from Spirula Studio, since its license (GPLv3) would bind this project.
+
+**A graphics card that goes quiet.** A card can stop answering without an error, and the build
+then waits forever. Every wait on it is timed (`src/engine/watch.js`). After a minute of
+silence the card is left alone until the page is reloaded, and the processor carries on. The
+outline tools do the same. Every step shows a count that moves, so slow and stuck look different.
 
 ### Where the speed comes from
 
@@ -212,7 +256,7 @@ Safari and Firefox don't tell a page how much memory there is, and the engine th
 
 | Tool | How it gets a surface | What we took |
 |---|---|---|
-| Spirula Studio (GPLv3) | Gaussian splats, with automatic masks, then a mesh | Masks before the surface. No code: its license would bind this project |
+| Spirula Studio (GPLv3) | Gaussian splats, with automatic masks, then a mesh | Masks before the surface, and the order of work for placing photos. No code: its license would bind this project |
 | KIRI Engine (service) | Photogrammetry with object masking, and a neural surface for shiny things, in the cloud | Masking |
 | Metashape | Masks as limits in space ("strict volumetric masks") | The carving above |
 | OpenMVS (AGPL) | Tetrahedra cut by what each photo saw | Lines of sight. No code, same reason |

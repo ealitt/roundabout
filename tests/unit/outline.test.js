@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { carve, depthPictures, fillFromCarve, insideMasks, viewOf } from '../../src/geometry/carve.js'
+import { focusOf } from '../../src/geometry/cameras.js'
+import { prepareObject } from '../../src/geometry/finish.js'
 import { promptFor } from '../../src/segment/prompts.js'
 import { steadyFetch } from '../../src/segment/steady.js'
 import { tidy } from '../../src/segment/tidy.js'
@@ -69,6 +71,22 @@ describe('filling what no photo saw', () => {
   it('drops points outside the outlines', () => {
     const some = Float32Array.from([0.9, 0, 0, 0, 0.5, 0.5, 1.6, 0, 0, 0, -1.7, 0.2])
     expect([...insideMasks({ pos: some, count: 4, views, masks })]).toEqual([1, 1, 0, 0])
+  })
+})
+
+describe('outlines that disagree', () => {
+  const cameras = cams.map((c, i) => {
+    const center = [0, 1, 2].map((k) => -(c.R[0][k] * c.t[0] + c.R[1][k] * c.t[1] + c.R[2][k] * c.t[2]))
+    return { ...c, uuid: `u${i}`, name: `p${i}`, center, dir: c.R[2], up: c.R[1].map((v) => -v), f: 200, half: 100 }
+  })
+  const run = (given) => prepareObject({ cloud: { ...cloud, pos: Float64Array.from(cloud.pos) }, cameras, focus: focusOf(cameras), masks: given }).report
+  // A box in the corner of the photo, where the ball is not.
+  const wrong = { w: 128, h: 128, data: Uint8Array.from({ length: 128 * 128 }, (_, i) => (i % 128 > 110 && i > 110 * 128 ? 1 : 0)) }
+  it('leaves out the one around the wrong thing', () => {
+    expect(run({ p0: masks[0], p5: wrong, p10: masks[10] }).cut).toBe(true)
+  })
+  it('uses none when most are wrong', () => {
+    expect(run({ p0: masks[0], p5: wrong, p10: wrong }).cut).toBe(false)
   })
 })
 

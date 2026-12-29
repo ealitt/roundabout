@@ -98,12 +98,25 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
   // Outlines beat every rule of thumb above, if enough of the scene agrees with them.
   let cut = false
   if (masks && outlines.some(Boolean)) {
-    const inside = insideMasks({ pos: p, count, views, masks: outlines, pictures: seen ? pictures : null })
     const size = Math.max(gap * (seen ? 4 : 2), reach / 130)
-    const within = isolateObject(p, count, { floor: table && removeTable ? floor : -reach * 2, reach: reach * 1.1, cell: size, skip: (i) => !inside[i] })
     const total = (list) => list?.reduce((sum, v) => sum + v, 0) ?? 0
-    if (total(within) > Math.max(300, seen ? 0 : total(keep) * 0.2)) {
-      keep = within
+    const enough = Math.max(300, seen ? 0 : total(keep) * 0.2)
+    const under = (list) => {
+      const inside = insideMasks({ pos: p, count, views, masks: list, pictures: seen ? pictures : null })
+      const within = isolateObject(p, count, { floor: table && removeTable ? floor : -reach * 2, reach: reach * 1.1, cell: size, skip: (i) => !inside[i] })
+      return { list, within, sum: total(within) }
+    }
+    let best = under(outlines)
+    // An outline around the wrong thing leaves next to nothing that all of them share. The one
+    // whose absence brings the most back is the odd one out. At most a third may go.
+    const given = outlines.filter(Boolean).length
+    for (let left = Math.floor(given / 3); left > 0 && best.sum <= enough; left--) {
+      const tries = best.list.flatMap((m, i) => (m ? [under(best.list.map((x, k) => (k === i ? null : x)))] : []))
+      best = tries.reduce((a, b) => (b.sum > a.sum ? b : a))
+    }
+    if (best.sum > enough) {
+      keep = best.within
+      outlines = best.list
       cut = true
     }
   }
