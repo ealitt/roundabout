@@ -183,7 +183,7 @@ Each step ends with a check that a person or a session can run.
 4. **Class trial.** Two students, no help, one object each. Note every pause. *Check:* both export a sized 3MF.
 5. **Video that wasn't filmed in order.** Two passes joined in one file already work through look-alike matching. Several separate videos do not. *Check:* two videos make one model.
 6. **A mask for difficult backgrounds.** For a turntable, where the background stands still, the background must be hidden from matching. WebSfM has the tools for it, but they need a model download. *Check:* a turntable video makes a whole object.
-7. **Hollows that no photo saw.** Today they are filled straight down. The table seen behind the object says where there must be air, so carve with it. *Check:* the test video's volume within 2%.
+7. **Hollows that no photo saw.** Today they are filled straight down. The table seen behind the object says where there must be air, so carve with it. *Check:* the test video's volume within 2%, and no pale patches along the test rock's base.
 8. **iPhone LiDAR.** A web page can't reach the sensor. Import a mesh or point cloud from a scanning app to set the size without calipers. *Check:* a scan with LiDAR lands within 2% of the measured size.
 
 ## 10. Known limits
@@ -194,6 +194,7 @@ Each step ends with a check that a person or a session can run.
 - Phones can take the photos and open the app, but have little memory. Preview and Low only.
 - On GitHub Pages the first visit reloads once, to switch threads on.
 - A hollow under an overhang that no photo saw is filled down to the table (step 7).
+- The lowest few millimeters can pick up the table's color, in point colors and in the photo texture. On the test rock it shows as pale patches along the base (step 7).
 
 ## 11. Decisions that belong to Eammon
 
