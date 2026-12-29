@@ -5,12 +5,13 @@ export const STAGES = [
   { id: 'matching', label: 'Matching photos to each other', steps: { matching: 1 }, share: 20 },
   { id: 'cameras', label: 'Working out where each photo was taken', steps: { cameras: 1 }, share: 8 },
   { id: 'depth', label: 'Measuring depth', steps: { depth: 9, points: 1 }, share: 40 },
+  { id: 'cut', label: 'Cutting out the object', steps: { cut: 1 }, share: 10 },
   { id: 'surface', label: 'Building the surface', steps: { clean: 2, surface: 8 }, share: 7 },
   { id: 'color', label: 'Adding color', steps: { texture: 1 }, share: 7 },
 ]
 
 /** The steps a build goes through. LiDAR depth alone needs no photo matching. */
-export const stagesFor = (level, depthOnly) => STAGES.filter((s) => (s.id !== 'color' || (level.texture && !depthOnly)) && (!depthOnly || ['open', 'depth', 'surface'].includes(s.id)))
+export const stagesFor = (level, depthOnly, cut = false) => STAGES.filter((s) => (s.id !== 'cut' || (cut && !depthOnly)) && (s.id !== 'color' || (level.texture && !depthOnly)) && (!depthOnly || ['open', 'depth', 'surface'].includes(s.id)))
 
 /** Turns the engine's steps into one bar that only moves forward. */
 export function progressMeter(report, stages = STAGES) {

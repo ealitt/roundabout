@@ -36,12 +36,15 @@ self.addEventListener('fetch', (e) => {
 })
 `
 
+// Large and only for segmentation: these are kept once they were used, not before.
+const OPTIONAL = /^ort\/|(words|sam)\.worker/
+
 export function offlineCopy() {
   return {
     name: 'roundabout:offline',
     apply: 'build',
     generateBundle(_, bundle) {
-      const files = Object.keys(bundle).filter((f) => !f.endsWith('.map'))
+      const files = Object.keys(bundle).filter((f) => !f.endsWith('.map') && !OPTIONAL.test(f))
       const hash = createHash('sha256').update(files.sort().join('\n'))
       // Built files carry a hash in their name. These don't, so their contents count.
       for (const f of ['index.html', 'public/icon.svg', 'public/manifest.webmanifest', 'scripts/vite-offline.mjs']) hash.update(readFileSync(new URL(`../${f}`, import.meta.url)))

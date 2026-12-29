@@ -3,14 +3,18 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import OrbitRing from './OrbitRing.vue'
 import { stagesFor } from '../engine/stages.js'
 import { getQuality } from '../engine/quality.js'
-import { app, depthOnly, live, plan, stopBuild, usedCount } from '../store/app.js'
+import { app, depthOnly, levelFor, live, plan, stopBuild, usedCount } from '../store/app.js'
 import { NO_VIEW, openView } from './sceneView.js'
 
 const host = ref(null)
 const view = shallowRef(null)
 const blind = ref(false)
 const level = computed(() => getQuality(app.scan.quality))
-const stages = computed(() => stagesFor(level.value, depthOnly(app.scan)))
+const stages = computed(() => stagesFor(levelFor(app.scan), depthOnly(app.scan), cuts(app.scan.options)))
+// The same test as in engine/build.js.
+function cuts({ cutout, still }) {
+  return !!still || (!!cutout?.by && cutout.by !== 'off')
+}
 const now = computed(() => stages.value.findIndex((s) => s.id === app.progress?.stage))
 const percent = computed(() => Math.min(99, Math.floor((app.progress?.fraction ?? 0) * 100)))
 const used = computed(() => plan.value.filter((p) => p.use))

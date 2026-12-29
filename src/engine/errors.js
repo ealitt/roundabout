@@ -27,12 +27,24 @@ export const PROBLEMS = {
     body: 'Go around the object in one steady circle, keep it still, and leave a patterned surface in view.',
   },
   'no-depth': {
-    title: 'No solid shape came out',
-    body: 'Try photos with even light and less blur, from two heights. If the photos look good, try a lower quality to use less memory.',
+    title: 'The photos fit, but no depth came out',
+    body: 'Less detail was tried too. Use a lower quality, close other tabs, or take photos in even light from two heights.',
   },
   'no-object': {
     title: 'The object couldn’t be told apart from the table',
     body: 'Turn off Remove table under Advanced, build again, then crop the model by hand.',
+  },
+  'no-model': {
+    title: 'The outline step didn’t load',
+    body: 'It loads from the web the first time. Check your connection, or set Cut out the object to Off.',
+  },
+  'no-word': {
+    title: 'Nothing in the photos matched that word',
+    body: 'Try a plainer word, like “pot” or “figure”, or point at the object in one photo.',
+  },
+  'no-pick': {
+    title: 'The object couldn’t be followed from that photo',
+    body: 'Point at it in a photo that shows all of it, near the middle.',
   },
   'photos-disagree': {
     title: 'The photos don’t agree with each other',

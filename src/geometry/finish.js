@@ -2,7 +2,9 @@
 // flat closed base. Runs in finish.worker.js; pure, so the tests call it directly.
 import { basis, findTable, footprint, isolateObject, pointGap, sampleNear } from './table.js'
 import { closeHoles, cutPlane, dropCrumbs, inspect, place, thicken, weld } from './solid.js'
-import { median } from './cameras.js'
+import { median, spreadViews } from './cameras.js'
+import { carve, depthPictures, fillFromCarve, insideMasks, viewOf, wrap } from './carve.js'
+import { promptFor } from '../segment/prompts.js'
 
 const IDENTITY = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 const transpose = (m) => m[0].map((_, i) => m.map((r) => r[i]))
@@ -14,10 +16,14 @@ const turn = (R, v) => R.map((r) => r[0] * v[0] + r[1] * v[1] + r[2] * v[2])
  *   points  { count, pos, nrm, col } upright, the table at z = 0 (or at the lowest point)
  *   frame   { R, center }: upright = R·(p − center)
  *   gap     typical distance between points
- *   report  { table: bool, tableShare, kept, base: bool }
+ *   report  { table: bool, tableShare, kept, base: bool, cut, filled }
+ *   prompts with `ask`: where the object is in some of the photos, for the segmentation
  * }
+ * masks  outlines by photo name, { w, h, data }: what lies outside them is not the object
+ * seen   with a single photo's outline: only what that photo sees inside it is the object
+ * fill   with outlines: add points where no photo measured any
  */
-export function prepareObject({ cloud, cameras, focus, removeTable = true, flatBase = true }) {
+export function prepareObject({ cloud, cameras, focus, removeTable = true, flatBase = true, masks = null, seen = false, fill = true, ask = false }) {
   const { count, pos, nrm, col } = cloud
   const reach = focus.radius
   const cams = cameras.map((c) => c.center.map((v, i) => v - focus.center[i]))
@@ -72,13 +78,42 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
   // the largest connected thing in the middle. The specks around it must go in any case:
   // a surface through them takes minutes and all the memory there is.
   if (!keep && removeTable) keep = isolateObject(p, count, { floor: -reach, reach: reach * 0.95, cell: Math.max(gap * 2, reach / 130) })
+  // Which photos help to tell object from background, and what they saw.
+  const useful = cameras.filter((c) => c.lens)
+  let views = []
+  let pictures = []
+  let outlines = []
+  if (useful.length > 2 && (masks || ask)) {
+    const some = masks ? useful.filter((c) => masks[c.name]) : []
+    const spare = useful.filter((c) => !some.includes(c))
+    const room = Math.max(0, VIEWS - some.length)
+    const chosen = new Set(spreadViews(spare, room))
+    const list = [...some, ...(room ? spare.filter((c) => chosen.has(c.uuid)) : [])]
+    views = list.map((c) => ({ ...viewOf(c, { R, center }), name: c.name }))
+    outlines = list.map((c) => masks?.[c.name] ?? null)
+    const n = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) for (let a = 0; a < 3; a++) n[i * 3 + a] = R[a][0] * nrm[i * 3] + R[a][1] * nrm[i * 3 + 1] + R[a][2] * nrm[i * 3 + 2]
+    pictures = depthPictures({ pos: p, nrm: n, count, views })
+  }
+  // Outlines beat every rule of thumb above, if enough of the scene agrees with them.
+  let cut = false
+  if (masks && outlines.some(Boolean)) {
+    const inside = insideMasks({ pos: p, count, views, masks: outlines, pictures: seen ? pictures : null })
+    const size = Math.max(gap * (seen ? 4 : 2), reach / 130)
+    const within = isolateObject(p, count, { floor: table && removeTable ? floor : -reach * 2, reach: reach * 1.1, cell: size, skip: (i) => !inside[i] })
+    const total = (list) => list?.reduce((sum, v) => sum + v, 0) ?? 0
+    if (total(within) > Math.max(300, seen ? 0 : total(keep) * 0.2)) {
+      keep = within
+      cut = true
+    }
+  }
   const isolated = !!keep
   if (!keep) {
     keep = new Uint8Array(count)
     for (let i = 0; i < count; i++) if (Math.hypot(p[i * 3], p[i * 3 + 1]) < reach * 1.05 && Math.abs(p[i * 3 + 2]) < reach * 2) keep[i] = 1
   }
 
-  const kept = []
+  let kept = []
   let height = 0
   for (let i = 0; i < count; i++)
     if (keep[i]) {
@@ -88,8 +123,40 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
   let base = new Float64Array(0)
   const cell = Math.max(gap * 1.5, height / 120)
   if (table && isolated && flatBase) base = footprint(p, keep, count, { cell, height, floor })
+  // The parts that no photo measured, from the outlines. Lines of sight alone are too loose
+  // for it: on the test hound they doubled the error, where outlines lowered it.
+  let extra = { count: 0 }
+  if (fill && cut && kept.length > 300) {
+    const own = new Float64Array(kept.length * 3)
+    const n = new Float32Array(kept.length * 3)
+    const lo = [Infinity, Infinity, Infinity]
+    const hi = [-Infinity, -Infinity, -Infinity]
+    kept.forEach((i, k) => {
+      n.set(turn(R, [nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]]), k * 3)
+      for (let a = 0; a < 3; a++) {
+        const v = p[i * 3 + a]
+        own[k * 3 + a] = v
+        lo[a] = Math.min(lo[a], v)
+        hi[a] = Math.max(hi[a], v)
+      }
+    })
+    // Outlines show the object past its last point, but not below the lowest one: what a
+    // photo's edge cuts off has no shape to go by.
+    const more = 0.2 * Math.max(...hi.map((v, a) => v - lo[a]))
+    for (let a = 0; a < 3; a++) {
+      hi[a] += more
+      if (a < 2) lo[a] -= more
+    }
+    // Behind a plain part of the object, depth sometimes lands on the background. Read as a
+    // line of sight, that would cut the part away, so only the object's own points speak.
+    pictures = depthPictures({ pos: own, nrm: n, count: kept.length, views })
+    const grid = wrap(carve({ lo, hi, views, pictures, masks: outlines, agree: 3 }), own, kept.length)
+    extra = fillFromCarve(grid, { pos: own, count: kept.length, floor: m0(base) ? cell * 3 : -Infinity })
+    // Outlines are sure enough to overrule a few stray points.
+    if (extra.count) kept = kept.filter((_, k) => !extra.weak[k])
+  }
   const m = base.length / 2
-  const total = kept.length + m
+  const total = kept.length + m + extra.count
   const out = { count: total, pos: new Float64Array(total * 3), nrm: new Float32Array(total * 3), col: col ? new Uint8Array(total * 3) : null }
   kept.forEach((i, k) => {
     out.pos.set(p.subarray(i * 3, i * 3 + 3), k * 3)
@@ -107,14 +174,26 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
       if (low) out.col.set(low, k * 3)
     }
   }
+  for (let j = 0; j < extra.count; j++) {
+    const k = kept.length + m + j
+    out.pos.set(extra.pos.subarray(j * 3, j * 3 + 3), k * 3)
+    out.nrm.set(extra.nrm.subarray(j * 3, j * 3 + 3), k * 3)
+    out.col?.set(NO_COLOR, k * 3)
+  }
+  const thing = { pos: out.pos, count: kept.length }
   return {
     points: out,
+    ...(ask && { prompts: views.map((v, i) => ({ name: v.name, ...promptFor(v, pictures[i], thing) })).filter((q) => q.box) }),
     frame: { R, center },
     gap,
     height,
-    report: { table: !!table, tableShare: table?.share ?? 0, isolated, kept: kept.length, base: m > 0 },
+    report: { table: !!table, tableShare: table?.share ?? 0, isolated, kept: kept.length, base: m > 0, cut, filled: extra.count },
   }
 }
+
+const m0 = (base) => base.length > 0
+// Photos that vote on where the object is. More of them add time and little else.
+const VIEWS = 32
 
 const topOf = (p, keep) => {
   let top = 0

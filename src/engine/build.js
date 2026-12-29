@@ -8,6 +8,8 @@ import { progressMeter, stagesFor } from './stages.js'
 import { alignCameras, toPhotos } from '../lidar/pose.js'
 import { fuseScan, stopLidar } from '../lidar/fuse.js'
 import { ScanError, toScanError } from './errors.js'
+import { cutOut, paintOver } from '../segment/cutout.js'
+import { stopSegment } from '../segment/segment.js'
 
 let stopped = false
 let running = false
@@ -19,6 +21,7 @@ export function cancelBuild() {
   cancelEngine()
   stopGeometry()
   stopLidar()
+  stopSegment()
 }
 
 const FILL_CELLS = 160
@@ -37,7 +40,7 @@ async function addLidar(raw, lidar, { cancelled, onStep }) {
   // The phone's points lie within about 2 cm of the truth. Closer than that they add noise.
   const gap = Math.max(0.025, (2 * scan.focus.radius) / FILL_CELLS) / fit.scale
   const { cloud, added } = await geometry('fillGaps', { cloud: raw.cloud, extra: { count: scan.cloud.count, col: scan.cloud.col, ...toPhotos(fit, scan.cloud.pos, scan.cloud.nrm) }, gap })
-  return { raw: { ...base, cloud }, mmPerUnit, stats: { lidar: 'size', filled: added, lidarError: fit.error } }
+  return { raw: { ...base, cloud }, mmPerUnit, stats: { lidar: 'size', lidarFilled: added, lidarError: fit.error } }
 }
 
 /**
@@ -54,15 +57,23 @@ export async function buildModel({ source, level, fromVideo, lidar = null, optio
   const guard = () => {
     if (stopped) throw new ScanError('cancelled')
   }
-  const onStep = progressMeter(onProgress, stagesFor(level, !source))
+  const { cutout, still = false, ...shape } = options
+  const wantsCut = !!source && (!!cutout?.by && cutout.by !== 'off')
+  const onStep = progressMeter(onProgress, stagesFor(level, !source, wantsCut || !!still))
   try {
     onStep({ step: 'frames' })
     let raw
     let mmPerUnit = null
     let extra = {}
+    let files = []
+    let masks = null
     if (source) {
-      const files = await source({ level, cancelled, onProgress: (f) => onStep({ step: 'frames', fraction: f }) })
+      files = await source({ level, cancelled, onProgress: (f) => onStep({ step: 'frames', fraction: f }) })
       guard()
+      if (still) {
+        ;({ files, masks } = await paintOver({ hint: wantsCut ? cutout : { by: 'auto' }, files, cancelled, onFraction: (f) => onStep({ step: 'frames', fraction: f }) }))
+        guard()
+      }
       raw = await reconstructPhotos({ files, level, fromVideo, onStep, onLive })
       raw.cloud.col &&= toBytes(raw.cloud.col)
       guard()
@@ -79,16 +90,40 @@ export async function buildModel({ source, level, fromVideo, lidar = null, optio
     if (!raw.focus) throw new ScanError('no-cameras')
 
     onStep({ step: 'clean', fraction: 0.2 })
-    const input = {
-      cloud: { count: raw.cloud.count, pos: raw.cloud.pos.slice(), nrm: raw.cloud.nrm.slice(), col: raw.cloud.col?.slice() ?? null },
-      cameras: raw.cameras,
-      focus: raw.focus,
-      ...options,
+    const prepare = (more) => {
+      const cloud = { count: raw.cloud.count, pos: raw.cloud.pos.slice(), nrm: raw.cloud.nrm.slice(), col: raw.cloud.col?.slice() ?? null }
+      return geometry('prepareObject', { cloud, cameras: raw.cameras, focus: raw.focus, ...shape, fill: !!source && level.fill !== false, ...more }, [cloud.pos.buffer, cloud.nrm.buffer])
     }
-    const ready = await geometry('prepareObject', input, [input.cloud.pos.buffer, input.cloud.nrm.buffer])
+    let ready = await prepare({ masks, ask: wantsCut && !masks })
+    guard()
+    if (wantsCut && !masks) {
+      try {
+        masks = await cutOut({
+          hint: cutout,
+          files: new Map(files.map((f) => [f.name, f])),
+          names: raw.cameras.map((c) => c.name),
+          first: ready,
+          look: (some, seen) => prepare({ masks: some, seen, ask: true }),
+          onFraction: (f) => onStep({ step: 'cut', fraction: f }),
+          cancelled,
+        })
+        guard()
+        const cut = await prepare({ masks })
+        // Outlines that contradict the points are worse than none.
+        if (cut.report.cut) ready = cut
+        else if (cutout.by !== 'auto') throw new ScanError('no-pick')
+        extra = { ...extra, cutout: cut.report.cut ? Object.keys(masks).length : 0 }
+      } catch (err) {
+        // Nobody asked for this outline by name, so the build goes on without it.
+        if (stopped || cutout.by !== 'auto') throw err
+        extra = { ...extra, cutout: 0, cutoutWhy: [err?.code, err?.detail ?? err?.message].filter(Boolean).join(': ') }
+      } finally {
+        stopSegment()
+      }
+    }
     guard()
     if (ready.points.count < 300) throw new ScanError('no-object')
-    const surface = await surfaceFrom({ points: ready.points, level, near: !source, onStep })
+    const surface = await surfaceFrom({ points: ready.points, level, near: !source, closed: ready.report.cut, cancelled, onStep })
     guard()
     const solid = await geometry('closeObject', { mesh: { pos: surface.pos, idx: surface.idx, col: surface.col }, base: ready.report.base, open: surface.open })
     guard()
@@ -98,7 +133,7 @@ export async function buildModel({ source, level, fromVideo, lidar = null, optio
     let pages = []
     if (level.texture && source) {
       const back = { ...solid, pos: toPhotoFrame(solid.pos, ready.frame) }
-      const t = await textureFrom({ mesh: back, card: level.texture, onStep }).catch((err) => {
+      const t = await textureFrom({ mesh: back, card: level.texture, memoryGb: level.memoryGb, onStep }).catch((err) => {
         // A model without its photo color is still a model.
         if (toScanError(err).code === 'cancelled') throw err
         return null
@@ -131,7 +166,7 @@ export async function buildModel({ source, level, fromVideo, lidar = null, optio
         edits: { ...NO_EDITS(), mmPerUnit },
       },
       pages,
-      stats: { ...raw.stats, ...extra, ...ready.report, shell: solid.shell, guessed: surface.guessed, openRims: surface.open, seconds, triangles: check.triangles, closed: check.closed, openEdges: check.openEdges },
+      stats: { ...raw.stats, ...extra, ...ready.report, shell: solid.shell, guessed: surface.guessed, eased: raw.stats.eased ?? surface.eased ?? null, openRims: surface.open, seconds, triangles: check.triangles, closed: check.closed, openEdges: check.openEdges },
     }
   } catch (err) {
     const e = stopped ? new ScanError('cancelled') : toScanError(err)

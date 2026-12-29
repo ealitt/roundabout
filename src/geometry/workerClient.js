@@ -8,6 +8,7 @@ export function workerClient(create, what) {
       if (!worker) {
         worker = create()
         worker.onmessage = ({ data }) => {
+          if (data.id === undefined) return // progress, for whoever listens
           const w = waiting.get(data.id)
           waiting.delete(data.id)
           if (data.error) w?.reject(new Error(data.error))

@@ -7,6 +7,12 @@ third-party parts. Keep `engine/LICENSE`, `engine/THIRD_PARTY.md`, `engine/licen
 Interface type: Hanken Grotesk, SIL Open Font License 1.1 (`@fontsource-variable/hanken-grotesk`).
 Other packages are listed in `package.json`, each under its own license.
 
+Cutting out the object uses SAM 2.1 (tiny) by Meta, Apache License 2.0, in the ONNX files made by
+the osam project (MIT, github.com/wkentaro/osam). `scripts/get-models.py` fetches them and stores
+their numbers as 16 bit; nothing else is changed. Finding an object by its name uses Grounding DINO
+(tiny) by IDEA Research, Apache License 2.0, which the browser loads from Hugging Face
+(onnx-community/grounding-dino-tiny-ONNX) only when a word is used. Both run on ONNX Runtime Web (MIT).
+
 `public/examples/` holds photo sets by other people under CC BY 4.0. Who made each one, where
 it came from and what was changed: `public/examples/CREDITS.md`.
 

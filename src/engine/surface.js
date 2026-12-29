@@ -5,11 +5,11 @@ export const surfaceSettings = (level, near = 0) => ({
   depth: level.mesh, // WebSfM lowers it when the points can't fill it
   leafSpacings: 1,
   maxTriangles: 0,
-  screening: 4,
+  screening: level.screening ?? 4,
   trim: 'off', // keep it closed: our own cut makes the base
   fillHoles: true,
-  removeFloaters: true,
-  minPiecePct: 5,
+  removeFloaters: level.smallest !== 0,
+  minPiecePct: level.smallest ?? 5,
   distanceTrim: near,
   colorize: true,
   tiles: 'off',

@@ -14,10 +14,20 @@ Mac, Windows and Chromebook, and nothing is uploaded.
 It comes with real scans to try: four photo sets, a phone video of a drone and an iPhone LiDAR
 scan of a chair. Who made them, and under which license: [CREDITS.md](public/examples/CREDITS.md).
 
+## Cut out the object
+
+A busy background, a plain object, or a top no photo saw? Under **Cut out the object**, choose
+Find it for me, point at it in one photo, or name it ("clay pot"). SAM 2 outlines it in the
+browser, the background goes, and the outlines fill what the photos couldn't measure.
+
+**Advanced > Show all controls** opens 16 controls behind the quality levels, from points per
+photo to mesh detail and memory. Each one says what it buys, and goes back with one press.
+
 ## Run it
 
 ```sh
 npm install
+npm run get-models   # once, for cutting out the object: needs Python with onnx (pip install onnx)
 npm run dev
 ```
 
@@ -32,7 +42,7 @@ Safari doesn't let web pages use LiDAR, so there are two ways:
 
 ## Put it online
 
-`npm run build` writes a static site to `dist/` (about 7 MB).
+`npm run build` writes a static site to `dist/` (about 7 MB, plus 105 MB for SAM 2 and its runtime, loaded only when used).
 
 - **Cloudflare Pages** (best): build command `npm run build`, output `dist`. `public/_headers` turns on threads, which makes builds faster.
 - **GitHub Pages**: where it runs now. `.github/workflows/pages.yml` tests, builds and publishes every push to `main`. It can't send those headers, so the app's service worker adds them and reloads itself once on the first visit.

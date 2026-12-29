@@ -169,6 +169,51 @@ surface near the points is kept, small holes are closed, and what remains open b
 of even thickness (`thicken` in `solid.js`), with a sentence in the report about it. The report's `unseenShare` says how much of the
 coarse surface had no point near it.
 
+### Cutting out the object
+
+`src/segment/`. Off by default, because it adds a download and some seconds.
+
+- **The outlines** come from SAM 2.1 tiny (Meta, Apache 2.0, 77 MB at half precision) on ONNX Runtime Web, on the graphics card where there is one.
+- **Nobody clicks on every photo.** After the cameras are placed, points already found on the object are drawn into up to 32 photos (10 without a graphics card), and those are the clicks (`prompts.js`). They are taken from deep inside the shape: near the edge, SAM outlines the background.
+- **The box is only a hint.** Held to a box that misses a part no photo measured, SAM returns a torn outline. `cut` in `sam.worker.js` therefore asks with a roomier box and with none, keeps the smooth and sure answer, and feeds it back once.
+- **A click** outlines one photo, and that photo's points carry it to the others. **A word** is found in a few photos by Grounding DINO tiny (Apache 2.0, about 195 MB, straight from Hugging Face), then goes on like a click.
+- **A turntable** (Advanced, "The object turned, not the camera"): the background is painted gray before anything else looks at the photos.
+
+**What outlines do for the surface** (`src/geometry/carve.js`). A surface fitted to points has nothing
+to go by where no photo found any. But every photo also shows where the object is *not*:
+outside its outline, and in front of whatever it saw. A grid of cells keeps what no photo rules
+out, and its outside gives points for the larger missing parts. Small gaps are left to the
+surface fit, which closes them more smoothly. One wrong outline can't cut anything away: a few
+must agree. Without outlines nothing is filled. That was tried with lines of sight and a
+shrink-wrap, and it doubled the hound's error (0.46% to 0.90%). With outlines the error went down.
+
+### When a step fails
+
+A build used to stop at the first failed step, even with every camera in place. Now
+(`EASES` in `pipeline.js`) it goes on from the cameras with less: every second pixel, every
+third, depth pictures of 800 px, and last 480 px on the processor alone with points that two
+photos agree on. The surface steps down in the same way. The report says when that happened
+and why (`builtWithLessDetail`), and a build that still fails shows the engine's own reason.
+
+Safari and Firefox don't tell a page how much memory there is, and the engine then plans with
+2 GB. A desktop browser now gets 4 GB, and **Memory to use** under Advanced sets it by hand.
+
+### What others do (looked up December 29, 2026)
+
+| Tool | How it gets a surface | What we took |
+|---|---|---|
+| Spirula Studio (GPLv3) | Gaussian splats, with automatic masks, then a mesh | Masks before the surface. No code: its license would bind this project |
+| KIRI Engine (service) | Photogrammetry with object masking, and a neural surface for shiny things, in the cloud | Masking |
+| Metashape | Masks as limits in space ("strict volumetric masks") | The carving above |
+| OpenMVS (AGPL) | Tetrahedra cut by what each photo saw | Lines of sight. No code, same reason |
+| PoissonRecon (MIT) | The surface fit the engine already has | Kept, now fed with points where it used to guess |
+
+Splats and neural surfaces need a strong graphics card for many minutes per object. That is
+the opposite of a quick preview on a class laptop, so they are not in.
+
+**SAM 3** finds things by word in one model. It is about 770 MB per computer and comes under
+Meta's own SAM License, which binds whoever uses it. It is not included: that is the owner's choice.
+
 ### LiDAR
 
 What an iPhone allows (researched December 29, 2026):
@@ -193,7 +238,7 @@ LiDAR sees about 1 cm. Things smaller than a shoebox need the photos.
 
 The same actions three ways: buttons, `window.roundabout` (`src/api/page.js`), and the
 MCP server (`mcp/`), which serves `dist/` on 127.0.0.1 and drives the installed Chrome.
-19 tools. `AGENTS.md` is written for the agent that uses them, and `get_guide` returns it.
+21 tools. `AGENTS.md` is written for the agent that uses them, and `get_guide` returns it.
 Two things are refused on purpose: a print file without a real size, and deleting
 without the person's yes.
 
@@ -268,14 +313,14 @@ Each step ends with a check that a person or a session can run.
 3. **HEIC photos in Chrome.** Safari opens them, Chrome does not. Today the app explains it. A decoder in WebAssembly would remove the most likely stumble for iPhone users. Choose a maintained one, check its license, load it only when a HEIC file arrives. *Check:* a folder straight from an iPhone works in Chrome on Windows.
 4. **Class trial.** Two students, no help, one object each. Note every pause. *Check:* both export a sized 3MF.
 5. **Video that wasn't filmed in order.** Two passes joined in one file already work through look-alike matching. Several separate videos do not. *Check:* two videos make one model.
-6. **A mask for difficult backgrounds.** For a turntable, where the background stands still, the background must be hidden from matching. WebSfM has the tools for it, but they need a model download. *Check:* a turntable video makes a whole object.
-7. **Hollows that no photo saw.** Today they are filled straight down. The table seen behind the object says where there must be air, so carve with it. *Check:* the test video's volume within 2%, and no pale patches along the test rock's base.
+6. **Outlines on a real graphics card.** Turn on Find it for me on both laptops. *Check:* the outline step under 30 s, and a turntable video makes a whole object.
+7. **Hollows that no photo saw.** Today they are filled straight down. The table seen behind the object says where there must be air, so carve with it. `carve.js` does this when outlines are on. *Check:* the test video's volume within 2%, and no pale patches along the test rock's base.
 8. **The companion app on an iPhone.** Install it from `ios/`, scan one large and one small object, and compare with a tape measure. *Check:* both within 2%, and the picture keeps up while walking.
 
 ## 10. Known limits
 
 - Shiny, clear and plain white objects fail in every photogrammetry tool. Matte spray or tape marks help.
-- A turntable with a still background fails today (step 6). Walk around the object instead.
+- A turntable with a still background fails unless you say so under Advanced. Walking around the object is still better.
 - An object turned over partway through the photos fails. Use the photos of one side.
 - Thin edges can keep a few bits of background color, as on the clay pot's rim at Preview.
 - The size is only as good as the one length you measure. Longer is better.
@@ -286,6 +331,7 @@ Each step ends with a check that a person or a session can run.
 
 ## 11. Decisions that belong to the owner
 
+- SAM 3: 770 MB and Meta's own license, for one model that takes words. See section 6.
 - The name. "Roundabout" is a working name. It lives in `src/config.js`, `index.html`, `public/manifest.webmanifest`, `package.json`, `mcp/` and a few storage keys.
 
 ## Sources

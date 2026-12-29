@@ -15,6 +15,7 @@ import { useFootprintsStore } from '../../engine/src/stores/useFootprintsStore.j
 import '../../engine/src/stores/useLogStore.js'
 import '../../engine/src/stores/useMeasurementsStore.js'
 import '../../engine/src/stores/useScaleBarsStore.js'
+import { makeFrameModelResolver } from '../../engine/src/core/sfm/displayFrame.js'
 import { clearProjectStores } from '../../engine/src/stores/projectStores.js'
 import { usePipeline } from '../../engine/src/composables/usePipeline.js'
 import { useComputeSettings } from '../../engine/src/composables/useComputeSettings.js'
@@ -73,6 +74,13 @@ function boot() {
   return core
 }
 
+// What to try in turn: the level as it is, then every second and third pixel of the same
+// depth pictures (a quarter and a ninth of the points), then smaller depth pictures.
+// `maxDim` 1 stands for the level's own size. The last try shares nothing with the first: no
+// graphics card, small pictures, and points that only one other photo agrees with.
+const EASES = [{ maxDim: 1, step: 1 }, { step: 2 }, { step: 3 }, { maxDim: 800, step: 1 }, { maxDim: 480, step: 1, plain: true }]
+const lastError = (c) => [...c.lines].reverse().find((l) => l.level === 'error' || l.level === 'warn')?.message ?? ''
+
 const until = async (test, ms = 120_000) => {
   const end = Date.now() + ms
   while (!test()) {
@@ -100,6 +108,17 @@ export function engineLog() {
   return (core?.lines ?? []).map((e) => `${e.level}\t${e.source}\t${e.message}`)
 }
 
+// Safari and Firefox don't say how much memory there is, and the engine then plans with
+// 2 GB: too little for High, on computers that have plenty. A desktop gets 4.
+const GB = 1024 ** 3
+const handheld = () => /iPhone|iPad|Android/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+export function memory(own = null) {
+  const { memBudgetBytes, memBudgetRamBytes, deviceBudgetInfo } = boot().compute
+  const known = deviceBudgetInfo.source !== 'default'
+  const ram = own ? own * GB : known || handheld() ? memBudgetRamBytes.value : Math.max(4 * GB, memBudgetRamBytes.value)
+  return { memBudgetBytes: own || !known ? Math.min(12 * GB, ram) : memBudgetBytes.value, ramBudgetBytes: ram }
+}
+
 /** What this device offers, in plain facts. */
 export async function deviceReport() {
   const c = boot()
@@ -107,7 +126,7 @@ export async function deviceReport() {
     gpu: await graphicsCard(),
     threads: globalThis.crossOriginIsolated === true,
     cores: navigator.hardwareConcurrency ?? null,
-    memoryBudgetGb: Math.round(c.compute.memBudgetGb.value * 10) / 10,
+    memoryBudgetGb: Math.round((memory().ramBudgetBytes / GB) * 10) / 10,
   }
 }
 
@@ -120,11 +139,7 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
   const { pipeline, recon, images, compute } = c
   // A software "graphics card" is slower than the engine's own processor path.
   const gpu = await graphicsCard()
-  const runtime = {
-    useGpu: compute.useGpu.value && !!gpu && !gpu.software,
-    memBudgetBytes: compute.memBudgetBytes.value,
-    ramBudgetBytes: compute.memBudgetRamBytes.value,
-  }
+  const runtime = { useGpu: compute.useGpu.value && !!gpu && !gpu.software, ...memory(level.memoryGb) }
   await resetEngine()
   await c.projects.createProject(PROJECT_NAME, 'object')
   c.projects.endSwitch()
@@ -177,7 +192,7 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
         // Video frames come in order. A set of photos is compared in full while that is quick.
         strategy: fromVideo ? 'sequential' : n <= 100 ? 'exhaustive' : 'retrieval',
         sequentialOverlap: 8,
-        sequentialLoopClosure: !!fromVideo,
+        sequentialLoopClosure: !!fromVideo || level.match?.strategy === 'sequential',
         ...level.match,
         useGpu: runtime.useGpu,
       }),
@@ -189,7 +204,7 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
     const sparse = recon.mainSparseCloud
     const placed = sparse?.cameras?.size ?? 0
     if (placed < 3) throw new ScanError('no-cameras')
-    const cameras = cameraList(sparse.cameras, images.images)
+    const cameras = cameraList(sparse, images.images)
     const focus = focusOf(cameras)
     onLive?.(snapshot(sparse))
     onCameras?.(cameras)
@@ -203,13 +218,38 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
     const rest = images.images.filter((i) => !keep.has(i.uuid)).map((i) => i.id)
     if (rest.length) images.setImagesEnabled(rest, false)
 
-    begin('depth')
-    check(await pipeline.runComputeDepthMaps(depthRunSettings(level.depth, runtime)), 'no-depth')
-
-    begin('points')
-    check(await pipeline.runDensify(denseRunSettings({ step: level.step }, runtime)), 'no-depth')
-    const dense = recon.mainDenseCloud
-    if (!dense?.count) throw new ScanError('no-depth')
+    // Cameras that fit are most of the way. Should depth or points fail after that, mostly
+    // for want of memory, the same photos are measured again with less detail instead of
+    // throwing everything away.
+    let dense = null
+    let eased = null
+    const why = []
+    for (const ease of EASES) {
+      if (ease.maxDim) {
+        if (ease.maxDim > 1 && !ease.plain && level.depth.maxDim <= ease.maxDim) continue
+        begin('depth')
+        const depth = { ...level.depth }
+        if (ease.maxDim > 1) Object.assign(depth, { maxDim: Math.min(ease.maxDim, depth.maxDim), maxSources: Math.min(6, depth.maxSources) })
+        if (ease.plain) depth.minConsistent = 1
+        const r = await pipeline.runComputeDepthMaps(depthRunSettings(depth, ease.plain ? { ...runtime, useGpu: false } : runtime))
+        if (r?.cancelled) throw new ScanError('cancelled')
+        if (!r?.ok) {
+          why.push(r?.reason || lastError(c))
+          continue
+        }
+      }
+      begin('points')
+      const r = await pipeline.runDensify(denseRunSettings({ step: Math.max(level.step, ease.step) }, runtime))
+      if (r?.cancelled) throw new ScanError('cancelled')
+      dense = r?.ok ? recon.mainDenseCloud : null
+      if (dense?.count) {
+        if (ease !== EASES[0]) eased = why.filter(Boolean).pop() || 'not enough memory'
+        break
+      }
+      why.push(r?.reason || lastError(c))
+      c.log.log(`Roundabout: no points (${why[why.length - 1] || 'no reason given'}), trying again with less detail`, 'warn', 'Dense')
+    }
+    if (!dense?.count) throw new ScanError('no-depth', why.filter(Boolean).join(' | '))
     // All of them again, for the photo texture.
     if (rest.length) images.setImagesEnabled(rest, true)
     return {
@@ -221,6 +261,7 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
         placed,
         unplaced: images.images.filter((i) => !sparse.cameras.has(i.uuid)).map((i) => i.name),
         points: dense.count,
+        ...(eased && { eased }),
         error: recon.summary?.meanReprojectionError ?? recon.summary?.medianReprojError ?? null,
       },
     }
@@ -229,13 +270,17 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
   }
 }
 
-/** A surface through oriented points (screened Poisson). `open`: it has holes to close. */
-export async function surfaceFrom({ points, level, near = false, onStep }) {
+/**
+ * A surface through oriented points (screened Poisson). `closed`: the points already go all
+ * the way around. → mesh; `open`: it has holes to close, `eased`: why it has less detail
+ */
+export async function surfaceFrom({ points, level, near = false, closed = false, cancelled = () => false, onStep }) {
   resetRun()
   releaseIdleWorkers()
   onStep({ step: 'surface', fraction: 0 })
   const { count, pos, nrm, col } = points
   const fine = level.mesh > COARSE
+  const stoppedByHand = (err) => cancelled() || err?.name === 'AbortError' || /cancelled/i.test(err?.message ?? '')
   const copy = () => ({ count, pos: pos.slice(), nrm: nrm.slice(), col: col?.slice() ?? null })
   const solve = async (depth, dense, share, near = 0) =>
     (
@@ -253,18 +298,33 @@ export async function surfaceFrom({ points, level, near = false, onStep }) {
   let mesh = await solve(COARSE, copy(), fine ? [0, 0.15] : [0, 1], open ? NEAR : 0)
   const guessed = open ? null : guessedShare(mesh)
   if (!open) core.log.log(`Roundabout: ${Math.round(guessed * 100)}% of the coarse surface has no point near it, ${mesh.count} triangles`, 'info', 'Products')
-  if (!open && (isTangled(mesh?.count ?? 0) || isBalloon(mesh))) {
+  if (!open && (isTangled(mesh?.count ?? 0) || (!closed && isBalloon(mesh)))) {
     open = true
     mesh = await solve(COARSE, copy(), [0.15, 0.2], NEAR)
   }
   if (isTangled(mesh?.count ?? 0)) throw new ScanError('photos-disagree', `${mesh.count} triangles from ${count} points in a first, coarse surface`)
-  if (fine) mesh = await solve(level.mesh, { count, pos, nrm, col }, [0.2, 1], open ? NEAR : 0)
+  // A finer surface can run out of memory. The one before it is still a good model.
+  let detail = COARSE
+  for (let depth = level.mesh; fine && depth > COARSE; depth--) {
+    try {
+      const finer = await solve(depth, copy(), [0.2, 1], open ? NEAR : 0)
+      if (!finer?.nVerts) throw new Error('an empty surface')
+      mesh = finer
+      detail = depth
+      break
+    } catch (err) {
+      if (stoppedByHand(err)) throw err
+      core.log.log(`Roundabout: mesh detail ${depth} failed (${err?.message ?? err}), one step less`, 'warn', 'Products')
+      resetRun()
+      releaseIdleWorkers()
+    }
+  }
   if (!mesh?.nVerts) throw new ScanError('no-surface')
-  return Object.assign(mesh, { open, guessed })
+  return Object.assign(mesh, { open, guessed, eased: fine && detail < level.mesh ? 'the finest surface needed more memory' : null })
 }
 
 /** Photo texture for a mesh in the photos' own frame. → textured mesh, or null when it can't. */
-export async function textureFrom({ mesh, card, onStep }) {
+export async function textureFrom({ mesh, card, memoryGb = null, onStep }) {
   const { recon, pipeline, compute } = core
   recon.importCloud({ nVerts: mesh.pos.length / 3, count: mesh.idx.length / 3, pos: mesh.pos.slice(), idx: mesh.idx.slice(), col: mesh.col?.slice() ?? null }, 'surface')
   const source = recon.clouds[recon.clouds.length - 1]
@@ -277,7 +337,7 @@ export async function textureFrom({ mesh, card, onStep }) {
       sourceId: source.id,
       settings: textureRunSettings(TEXTURE_PRESETS[card] ?? {}, {
         useGpu: compute.useGpu.value,
-        memBudgetBytes: compute.memBudgetBytes.value,
+        memBudgetBytes: memory(memoryGb).memBudgetBytes,
       }),
       name: 'textured',
     })
@@ -315,10 +375,20 @@ function snapshot({ cameras, points }) {
   }
 }
 
+// How a photo bends straight lines, for drawing points into it. Enough for outlines.
+function lens(K, image, lensOf) {
+  const { dist, selfCal } = lensOf(image) ?? {}
+  const sum = (k) => (dist?.fisheye ? 0 : (dist?.[k] ?? 0) + (selfCal?.[k] ?? 0))
+  const { width, height } = image?.meta ?? {}
+  return { fx: K.fx, fy: K.fy ?? K.fx, cx: K.cx, cy: K.cy, width: width || 2 * K.cx, height: height || 2 * K.cy, k1: sum('k1'), k2: sum('k2'), k3: sum('k3') }
+}
+
 // Plain copies: these go to our own worker and to the 3D view.
-function cameraList(map, images) {
+function cameraList(sparse, images) {
+  const byId = new Map(images.map((i) => [i.uuid, i]))
   const names = new Map(images.map((i) => [i.uuid, i.name]))
-  return [...map].map(([uuid, cam]) => {
+  const lensOf = makeFrameModelResolver({ calibration: sparse.calibration ?? null, sensors: useSensorsStore().sensors })
+  return [...sparse.cameras].map(([uuid, cam]) => {
     const R = cam.R.map((row) => [...row])
     const t = [...cam.t]
     return {
@@ -331,6 +401,7 @@ function cameraList(map, images) {
       up: R[1].map((v) => -v),
       f: cam.K.fx,
       half: Math.min(cam.K.cx, cam.K.cy),
+      lens: lens(cam.K, byId.get(uuid), lensOf),
     }
   })
 }

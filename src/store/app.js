@@ -6,6 +6,7 @@ import { extractFrames, isPhoto, isVideo, readPhoto, readVideo } from '../engine
 import { pickFrames, pickPhotos } from '../engine/pick.js'
 import { readRecording, recordingKind, unpack } from '../lidar/recording.js'
 import { asCamera } from '../lidar/pose.js'
+import { checkLever, tuned } from '../engine/levers.js'
 import { PROBLEMS, ScanError, toScanError } from '../engine/errors.js'
 import { finished, NO_EDITS, quarterTurn, turnedBounds } from '../geometry/model.js'
 import * as db from './db.js'
@@ -44,9 +45,12 @@ export const problemFrom = (err) => {
 const VIDEO_SHARE = 1.3
 export const depthOnly = (scan) => scan?.kind === 'lidar' && scan.options.from !== 'photos'
 
+/** The quality level with the person's own values from the full set of controls. */
+export const levelFor = (scan, qualityId = scan.quality) => tuned(getQuality(qualityId), scan.options.own)
+
 /** The frames or photos a build at this level uses, with the ones left out and why. */
 export function planFor(scan, qualityId = scan.quality) {
-  const level = getQuality(qualityId)
+  const level = levelFor(scan, qualityId)
   const chosen = (key, auto) => scan.choices?.[key] ?? auto
   if (scan.kind === 'video') {
     return pickFrames(scan.video.samples, Math.round(level.frames * VIDEO_SHARE)).map((p) => {
@@ -95,7 +99,7 @@ function freshScan(name, kind) {
     video: null,
     choices: {},
     quality: DEFAULT_QUALITY,
-    options: { removeTable: true, flatBase: true },
+    options: { removeTable: true, flatBase: true, still: false, cutout: { by: 'off' }, own: {} },
     builds: [],
   }
 }
@@ -340,6 +344,14 @@ export async function openScan(id) {
   }
 }
 
+/** One photo at full size, for pointing at the object. A video gives the frame at that moment. */
+export async function photoFile(key) {
+  const { id, kind, video } = app.scan
+  if (kind !== 'video') return db.readMedia(`${id}/${key}`)
+  const film = new File([await db.readMedia(`${id}/video`)], video.name)
+  return (await extractFrames(film, [video.samples[Number(key.slice(1))].t], { maxDim: 1280 }))[0]
+}
+
 export async function openBuild(buildId) {
   const saved = await db.readModel(`${app.scan.id}/${buildId}`)
   if (!saved) throw new Error('That model is no longer saved here')
@@ -371,6 +383,24 @@ export function setQuality(id) {
   app.scan.quality = id
   persist()
 }
+/** One of the full set of controls (engine/levers.js); null gives it back to the level. */
+export function setLever(id, value) {
+  const v = checkLever(id, value)
+  const own = { ...app.scan.options.own }
+  if (v === null) delete own[id]
+  else own[id] = v
+  app.scan.options.own = own
+  persist()
+}
+export function resetLevers() {
+  app.scan.options.own = {}
+  persist()
+}
+/** How to find the object: { by: 'off' | 'auto' | 'photo' | 'word', photo: item key, points, not, word }. */
+export function setCutout(hint) {
+  app.scan.options.cutout = plain(hint)
+  persist()
+}
 export function setOption(key, value) {
   app.scan.options[key] = key === 'from' ? value : !!value
   persist()
@@ -386,6 +416,7 @@ export function toggleItem(key) {
 
 // Depth alone takes seconds, so its times are kept apart.
 const timeKey = (scan, level) => (depthOnly(scan) ? `lidar-${level}` : level)
+const usual = (scan) => !Object.keys(scan.options.own ?? {}).length
 
 /** How long this level took on this device before, in seconds, or null. */
 export function lastTime(qualityId) {
@@ -402,7 +433,7 @@ function noteTime(qualityId, seconds) {
 
 export async function build() {
   const scan = app.scan
-  const level = getQuality(scan.quality)
+  const level = levelFor(scan)
   const chosen = plan.value.filter((p) => p.use)
   app.problem = null
   live.value = null
@@ -423,6 +454,15 @@ export async function build() {
               return new File([blob], `${String(i).padStart(4, '0')}_${c.name}`, { type: blob.type })
             }))
     const alone = depthOnly(scan)
+    // The files get new names above and in extractFrames(); a hint has to follow them.
+    const { own, cutout, ...options } = plain(scan.options)
+    if (cutout?.by === 'photo') {
+      const spot = (c) => (scan.kind === 'video' ? Math.abs(c.t - scan.video.samples[Number(cutout.photo.slice(1))].t) : c.key === cutout.photo ? 0 : 1)
+      const i = chosen.reduce((best, c, n) => (spot(c) < spot(chosen[best]) ? n : best), 0)
+      if (spot(chosen[i]) > 0.5) throw new ScanError('no-pick')
+      const pad = String(i).padStart(4, '0')
+      cutout.photo = scan.kind === 'video' ? `${scan.video.name.replace(/\.[^.]+$/, '')}_${pad}.jpg` : `${pad}_${chosen[i].name}`
+    }
     const lidar = scan.lidar && {
       lidar: plain(scan.lidar),
       packed: await db.readMedia(`${scan.id}/lidar`),
@@ -435,14 +475,14 @@ export async function build() {
       lidar,
       level,
       fromVideo: scan.kind === 'video',
-      options: plain(scan.options),
+      options: { ...options, cutout },
       onProgress: (p) => (app.progress = { ...app.progress, ...p }),
       onLive: (l) => (live.value = l),
     })
     const id = newId()
     await db.saveModel(`${scan.id}/${id}`, result).catch(() => (app.saveFailed = true))
     scan.builds.push({ id, quality: level.id, createdAt: Date.now(), stats: { ...result.stats, unplaced: result.stats.unplaced.length } })
-    noteTime(timeKey(scan, level.id), result.stats.seconds)
+    if (usual(scan)) noteTime(timeKey(scan, level.id), result.stats.seconds)
     current.value = markRaw(result)
     app.buildId = id
     edits.version++

@@ -4,6 +4,8 @@ import OrbitRing from './OrbitRing.vue'
 import PhotoCredit from './PhotoCredit.vue'
 import { getExample } from '../examples.js'
 import QualityPicker from './QualityPicker.vue'
+import CutoutPicker from './CutoutPicker.vue'
+import LeverPanel from './LeverPanel.vue'
 import { graphicsCard } from '../engine/device.js'
 import { addFiles, app, build, depthOnly, openBuild, plan, setOption, setQuality, thumbUrl, toggleItem, tooFew, usedCount } from '../store/app.js'
 
@@ -72,6 +74,7 @@ const example = computed(() => getExample(app.scan?.example))
         </label>
       </fieldset>
       <QualityPicker v-model="quality" />
+      <CutoutPicker v-if="!alone" :slow="slow" />
       <p v-if="tooFew && !alone" class="note small"><strong>Only {{ usedCount }} {{ word }}.</strong> Fewer than 20 often leaves holes. You can still try a Preview.</p>
       <p v-if="slow && !alone" class="note small"><strong>This browser isn’t using a graphics card.</strong> Builds still work, but Medium and above can take an hour or more. Try current Chrome or Edge.</p>
       <button class="button main big" :disabled="usedCount < 3 || !!app.reading" @click="build">Create model</button>
@@ -79,8 +82,11 @@ const example = computed(() => getExample(app.scan?.example))
       <details>
         <summary>Advanced</summary>
         <div class="stack tight">
+          <p class="small soft">The quality level sets everything below. Change something only when a result isn’t right.</p>
           <label class="check"><input type="checkbox" :checked="app.scan.options.removeTable" @change="setOption('removeTable', $event.target.checked)" /><span>Remove the table<small class="soft">Keeps only the object in the middle</small></span></label>
           <label class="check"><input type="checkbox" :checked="app.scan.options.flatBase" :disabled="!app.scan.options.removeTable" @change="setOption('flatBase', $event.target.checked)" /><span>Flat, closed base<small class="soft">Ready to stand on a print bed</small></span></label>
+          <label v-if="!alone" class="check"><input type="checkbox" :checked="app.scan.options.still" @change="setOption('still', $event.target.checked)" /><span>The object turned, not the camera<small class="soft">For a turntable. Paints over the background, which would say nothing moved</small></span></label>
+          <LeverPanel :alone="alone" />
         </div>
       </details>
     </aside>

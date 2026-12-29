@@ -21,6 +21,18 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # SAM 2, for cutting out the object: fetched and made half the size, once per version.
+      - uses: actions/cache@v4
+        id: models
+        with:
+          path: public/models
+          key: models-${{ hashFiles('scripts/get-models.py') }}
+      - uses: actions/setup-python@v5
+        if: steps.models.outputs.cache-hit != 'true'
+        with:
+          python-version: '3.12'
+      - if: steps.models.outputs.cache-hit != 'true'
+        run: python3 -m pip install onnx==1.24.0 numpy && npm run get-models
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

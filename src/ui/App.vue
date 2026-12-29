@@ -48,6 +48,7 @@ onMounted(loadScans)
         <div>
           <h2>{{ app.problem.title }}</h2>
           <p>{{ app.problem.body }}</p>
+          <p v-if="app.problem.detail" class="small soft">Reason given: {{ app.problem.detail }}</p>
         </div>
         <button class="button quiet" @click="app.problem = null">Dismiss</button>
       </div>

@@ -58,7 +58,7 @@ export const EXAMPLES = [
   {
     id: 'skull',
     name: 'Model skull',
-    about: '72 photos on a turntable. None look down, so the top is guessed',
+    about: '72 photos on a turntable. None look down: try Cut out the object to get the top',
     kind: 'photos',
     files: numbered(72),
     megabytes: 10,

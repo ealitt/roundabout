@@ -122,6 +122,10 @@ tool('use_photo', 'Leave one photo or frame out, or bring it back. Keys come fro
   const { items, ...plan } = await call('setUse', key, use)
   return plan
 })
+tool('view_photo', 'Look at one photo or video frame of the current scan, for example to find a point on the object for run_scan\'s cutout. Keys come from plan_scan with showItems.', { key: z.string() }, READ, async ({ key }) => ({
+  content: [{ type: 'image', data: await call('photo', key), mimeType: 'image/jpeg' }],
+}))
+tool('list_controls', 'The full set of controls behind the quality levels (photos to place, depth detail, mesh detail, memory and so on), with what each one buys and its value now. Only for when a level does not give what is needed.', {}, READ, () => call('controls'))
 tool(
   'run_scan',
   'Start building the current scan and return at once. Use preview first. Then poll get_status.',
@@ -130,6 +134,16 @@ tool(
     from: z.enum(['lidar', 'photos']).optional().describe('Only for LiDAR recordings. lidar: depth alone, ready in seconds, details of about 1 cm. photos: fine detail, with the size and the gaps from LiDAR'),
     removeTable: z.boolean().optional().describe('Keep only the object in the middle (default true)'),
     flatBase: z.boolean().optional().describe('Close the underside flat, for printing (default true)'),
+    cutout: z
+      .union([
+        z.enum(['off', 'auto']),
+        z.object({ word: z.string().min(1).describe('What the object is, in one or two plain English words') }),
+        z.object({ photo: z.string().describe('Key of a photo from plan_scan'), points: z.array(z.tuple([z.number(), z.number()])).min(1).describe('Points on the object, [across, down], each 0 to 1'), not: z.array(z.tuple([z.number(), z.number()])).optional().describe('Points that are not the object') }),
+      ])
+      .optional()
+      .describe('Cut the object out of the photos with SAM 2, for cluttered backgrounds, plain objects and parts no photo saw. auto needs no hint. The scan remembers the choice.'),
+    objectTurned: z.boolean().optional().describe('True when the camera stood still and the object was turned, as on a turntable (default false)'),
+    controls: z.record(z.string(), z.union([z.number(), z.string(), z.boolean(), z.null()])).optional().describe('Own values for single controls, by id from list_controls. null gives one back to the level.'),
   },
   WRITE,
   (input) => call('build', input),

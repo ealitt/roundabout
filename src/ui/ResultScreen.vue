@@ -219,10 +219,14 @@ const example = computed(() => getExample(app.scan?.example))
           <div v-if="stats.lidar === 'only'"><dt>Depth pictures</dt><dd>{{ stats.photos }}</dd></div>
           <div v-else><dt>Photos placed</dt><dd>{{ stats.placed }} of {{ stats.photos }}</dd></div>
           <div v-if="stats.lidar"><dt>Size</dt><dd>{{ model.edits.byHand && edits.version >= 0 ? 'Set by you' : stats.lidar === 'no match' ? 'LiDAR didn’t match' : 'From LiDAR' }}</dd></div>
-          <div v-if="stats.filled"><dt>Filled in by LiDAR</dt><dd>{{ stats.filled.toLocaleString() }} points</dd></div>
+          <div v-if="stats.lidarFilled"><dt>Filled in by LiDAR</dt><dd>{{ stats.lidarFilled.toLocaleString() }} points</dd></div>
+          <div v-if="stats.cutout"><dt>Outlined in</dt><dd>{{ stats.cutout }} photos</dd></div>
+          <div v-if="stats.filled"><dt>Filled where no photo saw</dt><dd>{{ stats.filled.toLocaleString() }} points</dd></div>
           <div><dt>Triangles</dt><dd>{{ stats.triangles.toLocaleString() }}</dd></div>
           <div><dt>Time</dt><dd>{{ stats.seconds >= 60 ? `${Math.floor(stats.seconds / 60)} min ${stats.seconds % 60} s` : `${stats.seconds} s` }}</dd></div>
         </dl>
+        <p v-if="stats.eased" class="small note">Built with less detail than {{ level.label }} can have, to fit in memory. Close other tabs, or raise Memory to use under Advanced.</p>
+        <p v-if="stats.cutout === 0" class="small note">The outline couldn’t be found by itself, so this model was made without it. Go back and point at the object.</p>
         <PhotoCredit v-if="example" :example="example">{{ example.size }} Keep this credit if you share the model.</PhotoCredit>
         <button class="button" @click="again">Build at another quality</button>
         <label v-if="app.scan.builds.length > 1" class="stack tight"><span class="small">Models of this scan</span>

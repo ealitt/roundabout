@@ -2,8 +2,9 @@
 // app through this and nothing else. Every call returns plain JSON; wrong input throws a
 // message that says what to do instead.
 import { APP } from '../config.js'
-import { FEW_PHOTOS, QUALITY_LEVELS } from '../engine/quality.js'
+import { FEW_PHOTOS, getQuality, QUALITY_LEVELS } from '../engine/quality.js'
 import { creditLine, EXAMPLES } from '../examples.js'
+import { LEVERS } from '../engine/levers.js'
 import * as store from '../store/app.js'
 import { exportModel, FORMATS } from '../export/index.js'
 
@@ -14,6 +15,23 @@ const needScan = () => {
 const needModel = () => {
   needScan()
   if (!store.current.value) throw new Error('This scan has no model yet. Call build() first.')
+}
+
+const spots = (list, what) => {
+  const ok = Array.isArray(list) && list.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => v >= 0 && v <= 1))
+  if (!ok) throw new Error(`${what} must be a list of [u, v], each from 0 to 1: across from the left, down from the top`)
+  return list.map(([u, v]) => [u, v])
+}
+function readHint(cutout) {
+  if (cutout === 'off' || cutout === 'auto') return { by: cutout }
+  if (cutout?.word) return { by: 'word', word: String(cutout.word).trim() }
+  if (cutout?.photo) {
+    if (!store.plan.value.some((p) => p.key === cutout.photo && p.use)) throw new Error('cutout.photo must be the key of a photo that will be used. plan() lists them.')
+    const points = spots(cutout.points, 'cutout.points')
+    if (!points.length) throw new Error('cutout.points needs at least one point on the object')
+    return { by: 'photo', photo: cutout.photo, points, not: spots(cutout.not ?? [], 'cutout.not') }
+  }
+  throw new Error("cutout must be 'off', 'auto', { word } or { photo, points, not }")
 }
 
 const describeScan = (s) => ({
@@ -72,14 +90,43 @@ const api = {
       items: p.map(({ key, name, t, use, reason }) => ({ key, name, seconds: t, use, reason })),
     }
   },
+  /** One photo as a small JPEG in base64, for looking at it before pointing at the object. */
+  photo: async (key) => {
+    needScan()
+    if (!store.plan.value.some((p) => p.key === key)) throw new Error('There is no photo with that key. plan() lists them.')
+    const picture = await createImageBitmap(await store.photoFile(key), { imageOrientation: 'from-image' })
+    const k = Math.min(1, 900 / Math.max(picture.width, picture.height))
+    const canvas = new OffscreenCanvas(Math.round(picture.width * k), Math.round(picture.height * k))
+    canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height)
+    const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 })).arrayBuffer())
+    let text = ''
+    for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192))
+    return btoa(text)
+  },
   setUse: (key, use) => {
     needScan()
     if (store.plan.value.find((x) => x.key === key)?.use !== use) store.toggleItem(key)
     return api.plan()
   },
 
-  /** Starts a build and returns at once. Follow it with status(). */
-  build: ({ quality, removeTable, flatBase, from } = {}) => {
+  /** The full set of controls, with the value each one has now. Set them through build(). */
+  controls: () => {
+    needScan()
+    const level = getQuality(app.scan.quality)
+    return LEVERS.map(({ id, group, label, about, unit, min, max, step, choices, toggle, get }) => ({
+      id, group, label, about, unit,
+      ...(toggle ? { values: [true, false] } : choices ? { values: choices.map((c) => c.id) } : { min, max, step }),
+      levelValue: get(level),
+      ownValue: app.scan.options.own?.[id] ?? null,
+    }))
+  },
+
+  /**
+   * Starts a build and returns at once. Follow it with status(). `cutout` finds the object:
+   * 'off', 'auto', { word: 'pot' } or { photo: item key from plan(), points: [[u, v]], not: [] }
+   * with u and v in 0..1. `controls`: { id: value } from controls(), null for the level's own.
+   */
+  build: ({ quality, removeTable, flatBase, from, cutout, objectTurned, controls } = {}) => {
     needScan()
     if (app.screen === 'building') throw new Error('A build is already running. Wait for status().state to change, or call cancel().')
     if (quality !== undefined) store.setQuality(quality)
@@ -90,6 +137,9 @@ const api = {
     }
     if (removeTable !== undefined) store.setOption('removeTable', removeTable)
     if (flatBase !== undefined) store.setOption('flatBase', flatBase)
+    if (objectTurned !== undefined) store.setOption('still', objectTurned)
+    if (cutout !== undefined) store.setCutout(readHint(cutout))
+    for (const [id, value] of Object.entries(controls ?? {})) store.setLever(id, value)
     if (store.usedCount.value < 3) throw new Error('At least 3 photos are needed, and 30 or more work best.')
     store.build()
     return api.status()
@@ -118,6 +168,8 @@ const api = {
     if (app.scan.options.removeTable && !stats.isolated) advice.push('The table was not removed. Crop the model from the bottom.')
     if (!r.check?.closed) advice.push('The surface is not closed. Build again with flatBase, or repair it in the slicer.')
     if (stats.shell) advice.push('Large parts were never seen, so the model is a thin wall of what was seen, not a full body. Photos from the missing sides would fix that.')
+    if (stats.eased) advice.push(`This is less detailed than the level can be: ${stats.eased}. Close other tabs, or raise the memory control on a computer with plenty.`)
+    if (stats.cutout === 0) advice.push('The object’s outline could not be found by itself, so it was not used. Point at the object with cutout: { photo, points }.')
     if (stats.lidar === 'no match') advice.push('The photos did not line up with the LiDAR positions, so LiDAR set no size here.')
     if (r.units !== 'mm') advice.push('No real size is set. Ask the person for one measured length, then call setSize. Do not guess it.')
     if (!advice.length) advice.push('Ready to export.')
@@ -134,9 +186,13 @@ const api = {
       tableRemoved: !!stats.isolated,
       // Share of the surface that no photo confirmed, before anything was left out.
       ...(stats.guessed != null && { unseenShare: Math.round(stats.guessed * 100) / 100 }),
+      ...(stats.eased && { builtWithLessDetail: stats.eased }),
+      ...(stats.cutoutWhy && { cutoutFailed: stats.cutoutWhy }),
+      ...(stats.cutout && { outlinesUsed: stats.cutout }),
+      ...(stats.filled && { pointsFilled: stats.filled }),
       units: r.units,
       sizedBy: r.units !== 'mm' ? null : model.edits.byHand || !stats.lidar || stats.lidar === 'no match' ? 'person' : 'lidar',
-      ...(stats.filled && { pointsFilledByLidar: stats.filled }),
+      ...(stats.lidarFilled && { pointsFilledByLidar: stats.lidarFilled }),
       size: r.check?.size.map((v) => Math.round(v * 1000) / 1000) ?? null,
       volume: r.check ? Math.round(r.check.volume * 1000) / 1000 : null,
       advice,

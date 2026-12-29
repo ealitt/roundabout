@@ -45,6 +45,35 @@ the photos did not line up with LiDAR, the size is not set: ask for a measured l
 A web page can't read an iPhone's LiDAR by itself. For a live scan the person needs the small
 companion app in `ios/`, which shows this same page. You can't start a live scan from here.
 
+## Cutting out the object
+
+SAM 2 can outline the object in the photos. Outlines drop the background and fill parts no
+photo measured, such as a plain top. Off by default. `run_scan` takes `cutout`:
+
+| `cutout` | Use it when |
+|---|---|
+| `"auto"` | The object sits in the middle of the photos. No hint needed |
+| `{ "photo": key, "points": [[0.5, 0.4]] }` | The surest way. `plan_scan` with `showItems` lists keys, `view_photo` shows one photo, points are [across, down] from 0 to 1. Add `not` for points that are not the object |
+| `{ "word": "clay pot" }` | You know what it is. One or two English words. Loads about 195 MB more from Hugging Face the first time |
+
+If `auto` fails, the build goes on without outlines and the report says so. With `photo` or
+`word` it stops with a problem instead. Add `objectTurned: true` when the camera stood still
+and the object was turned. Without a graphics card, outlines add about two minutes.
+
+## The full set of controls
+
+`list_controls` shows single controls behind the levels, with ranges and what each one buys.
+Pass changes as `controls: { "depthSize": 1000 }` to `run_scan`; `null` gives one back to the
+level. Leave them alone unless a level gave a result you can name a fault in:
+
+| Fault | Try |
+|---|---|
+| Few photos placed | `points` up, `faint` 4 |
+| Holes on plain or shiny parts | `match` 0, `agree` 1, or a cutout |
+| Fuzz and bumps | `agree` 3, `follow` 2 |
+| Soft detail | `depthSize` up, then `mesh` up one |
+| Report has `builtWithLessDetail` | `memory` up on a computer with plenty, or a lower level |
+
 ## Reading a problem
 
 | You see | It means | Do |
@@ -56,6 +85,8 @@ companion app in `ios/`, which shows this same page. You can't start a live scan
 | `closed` false | Open edges | Build again with `flatBase: true`, or let the slicer repair it |
 | Problem "There isn't enough detail to follow" | Shiny, clear or plain object | Matte spray, tape marks, a patterned mat, new photos |
 | Problem about memory | Too much for this device | One level lower, close other tabs |
+| Problem "no depth came out" | Even the smallest depth pictures failed. `detail` has the reason | One level lower, or `controls: { "thin": 2 }` |
+| `builtWithLessDetail` | The level did not fit in memory, so the last steps used less detail | See the controls above |
 
 ## Examples
 
