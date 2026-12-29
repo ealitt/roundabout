@@ -3,6 +3,8 @@
 Photos of a small object in, a 3D model ready to print out. It runs in the browser on
 Mac, Windows and Chromebook, and nothing is uploaded.
 
+![The model screen, with a scanned rock on a millimetre grid](docs/images/model.png)
+
 1. **Add** photos or a video.
 2. **Set up**: pick one of five levels, from Preview to Extra high, and press Create model.
 3. **Model**: the table is gone and the base is flat. Set the size from one measurement, crop, and export 3MF, STL, OBJ, GLB or USDZ.

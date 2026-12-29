@@ -264,7 +264,8 @@ export function footprint(p, keep, count, { cell, height }) {
     const grow = Math.min(pad - 2, 4)
     for (let k = 0; k < grow; k++) grid = spreadCells(grid, w, h, 1)
     fillInside(grid, w, h)
-    for (let k = 0; k < grow; k++) grid = spreadCells(grid, w, h, 0)
+    // One cell more than it grew: the underside must not stick out past the object.
+    for (let k = 0; k <= grow; k++) grid = spreadCells(grid, w, h, 0)
     const out = []
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (grid[y * w + x]) out.push(minX + (x - pad + 0.5) * cell, minY + (y - pad + 0.5) * cell)
     if (out.length >= 24) return Float64Array.from(out)

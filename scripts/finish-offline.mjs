@@ -28,7 +28,7 @@ const lap = (name) => {
 const ready = prepareObject({ cloud, cameras: saved.cameras, focus: saved.focus })
 lap('prepare')
 console.log(ready.report, { gap: ready.gap, height: ready.height, points: ready.points.count })
-const { result } = await makeMeshOps().meshify([{ dense: ready.points, settings: surfaceSettings(getQuality(quality)) }], { emit: () => {} })
+const { result } = await makeMeshOps().meshify([{ dense: ready.points, settings: surfaceSettings(getQuality(quality)) }], { emit: (kind, args) => kind === 'log' && console.log('  ', args[0]) })
 lap('surface')
 const solid = closeObject({ mesh: result.mesh, base: ready.report.base })
 lap('close')

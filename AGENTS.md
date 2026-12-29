@@ -19,12 +19,12 @@ Tell the person the numbers from `get_report`: photos placed, closed or not, siz
 
 ## Quality levels
 
-| Level | Photos or frames | Triangles, at most | Use it to |
+| Level | Photos or frames | Triangles, about | Use it to |
 |---|---|---|---|
-| preview | 32 | 60,000 | Check that the photos work |
-| low | 44 | 150,000 | Judge size and shape |
-| medium | 64 | 300,000 | Print and hand in |
-| high | 100 | 800,000 | Keep fine detail |
+| preview | 32 | 30,000 | Check that the photos work |
+| low | 44 | 130,000 | Judge size and shape |
+| medium | 64 | 130,000, with sharper shape and colour | Print and hand in |
+| high | 100 | 500,000 | Keep fine detail |
 | extra | 150 | 2,000,000 | Get everything the photos hold |
 
 The source of truth is `src/engine/quality.js`.

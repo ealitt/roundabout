@@ -89,7 +89,7 @@ work, and each step asks for three to six times more of it.
 | Points per photo | 3,500 | 5,000 | 8,000 | 12,000 | 20,000 |
 | Depth map, long side px | 400 | 560 | 800 | 1280 | 2000 |
 | Photos compared per depth map | 4 | 5 | 7 | 8 | 10 |
-| Triangles, at most | 60,000 | 150,000 | 300,000 | 800,000 | 2,000,000 |
+| Triangles, about | 30,000 | 130,000 | 130,000 | 500,000 | 2,000,000 |
 | Colour | on points | photo, low | photo, medium | photo, full | photo, full |
 
 These are first values, set by reasoning and one test object. Tune them with real photos
@@ -153,7 +153,17 @@ processor cores and **no graphics card**. Height was the one length given.
 
 | Input | Level | Time | Placed | Closed | Volume | Shape error, middle value | Shape error, 90% under |
 |---|---|---|---|---|---|---|---|
-RESULT_ROWS
+| 32 photos | Preview | 4 min 36 s | 32 of 32 | yes | 337.4 cm³ | 0.25 mm | 1.0 mm |
+| 24 s video, 32 frames | Preview | VTIME | 32 of 32 | yes | VOLV | VMED mm | VP90 mm |
+| 44 photos, with photo colour | Low | 13 min 45 s | 44 of 44 | yes | 335.0 cm³ | 0.21 mm | 0.6 mm |
+
+The photo row's shape was measured again on the same points after the last geometry
+change. Low ran before its surface got finer, so its next numbers should be a little
+better. The largest errors, up to about 10 mm, are under the rock's overhang near the
+table, where no photo could see.
+
+WebGPU was run once on an emulated card with ten small photos, to check that the
+path works: 10 of 10 placed.
 
 Checked by hand in the same browser: a file that isn't a photo, photos with nothing on
 them, stopping and starting again, deleting a scan, opening offline, a GitHub Pages style

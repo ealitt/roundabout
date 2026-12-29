@@ -6,8 +6,8 @@
 // detect       feature finding: long side in px and points per photo
 // depth        depth maps: long side in px, source views per photo, sweeps, method
 // step         keep every n-th depth pixel when merging
-// triangles    upper limit for the mesh
-// leaf         mesh detail: size of a mesh cell in point spacings (smaller = finer)
+// mesh         detail of the surface: one more step means cells half as wide and about four
+//              times the triangles (6 is near 30,000 for a compact object, 9 near 2 million)
 // texture      photo texture card, or null for colours stored on the mesh points
 export const QUALITY_LEVELS = [
   {
@@ -20,8 +20,7 @@ export const QUALITY_LEVELS = [
     detect: { maxDim: 1200, maxKeypoints: 3500 },
     depth: { maxDim: 400, maxSources: 4, iterations: 3, method: 'fast' },
     step: 1,
-    triangles: 60_000,
-    leaf: 6,
+    mesh: 6,
     texture: null,
   },
   {
@@ -34,8 +33,7 @@ export const QUALITY_LEVELS = [
     detect: { maxDim: 1600, maxKeypoints: 5000 },
     depth: { maxDim: 560, maxSources: 5, iterations: 3, method: 'fast' },
     step: 1,
-    triangles: 150_000,
-    leaf: 5,
+    mesh: 7,
     texture: 'low',
   },
   {
@@ -48,8 +46,7 @@ export const QUALITY_LEVELS = [
     detect: { maxDim: 2400, maxKeypoints: 8000 },
     depth: { maxDim: 800, maxSources: 7, iterations: 4, method: 'auto' },
     step: 1,
-    triangles: 300_000,
-    leaf: 4,
+    mesh: 7,
     texture: 'medium',
   },
   {
@@ -62,8 +59,7 @@ export const QUALITY_LEVELS = [
     detect: { maxDim: 3200, maxKeypoints: 12000 },
     depth: { maxDim: 1280, maxSources: 8, iterations: 5, method: 'auto' },
     step: 1,
-    triangles: 800_000,
-    leaf: 3.5,
+    mesh: 8,
     texture: 'high',
   },
   {
@@ -76,8 +72,7 @@ export const QUALITY_LEVELS = [
     detect: { maxDim: 4800, maxKeypoints: 20000 },
     depth: { maxDim: 2000, maxSources: 10, iterations: 5, method: 'full' },
     step: 1,
-    triangles: 2_000_000,
-    leaf: 3,
+    mesh: 9,
     texture: 'high',
   },
 ]

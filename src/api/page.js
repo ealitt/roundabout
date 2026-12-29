@@ -29,7 +29,7 @@ const api = {
 
   help: () => ({
     order: ['listScans or add media', 'plan', 'build at preview', 'report', 'build higher only if report.advice says so', 'setSize', 'crop or turn if needed', 'exportFile'],
-    qualities: QUALITY_LEVELS.map((q) => ({ id: q.id, summary: q.summary, frames: q.frames, triangles: q.triangles })),
+    qualities: QUALITY_LEVELS.map((q) => ({ id: q.id, summary: q.summary, frames: q.frames, meshDetail: q.mesh })),
     formats: FORMATS.map(({ id, use }) => ({ id, use })),
   }),
 
