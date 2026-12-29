@@ -28,7 +28,7 @@ export const PROBLEMS = {
   },
   'no-depth': {
     title: 'The photos fit, but no depth came out',
-    body: 'Less detail was tried too. Use a lower quality, close other tabs, or take photos in even light from two heights.',
+    body: 'Less detail was tried too. Delete old scans to make room, use a lower quality, or take photos in even light from two heights.',
   },
   'no-object': {
     title: 'The object couldn’t be told apart from the table',

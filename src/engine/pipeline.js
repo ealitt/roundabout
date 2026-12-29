@@ -81,6 +81,18 @@ function boot() {
 const EASES = [{ maxDim: 1, step: 1 }, { step: 2 }, { step: 3 }, { maxDim: 800, step: 1 }, { maxDim: 480, step: 1, plain: true }]
 const lastError = (c) => [...c.lines].reverse().find((l) => l.level === 'error' || l.level === 'warn')?.message ?? ''
 
+/** Said in the report and, reworded, on the result screen. */
+export const NO_ROOM = 'the browser’s storage was full'
+const reasonOf = (text) => (/storage is full|quota/i.test(text ?? '') ? NO_ROOM : text)
+// Depth pictures wait on disk, at 15 bytes a pixel: 1.5 GB for 80 of them at High. A private
+// window, a full disk or many saved scans leave less than that.
+async function sizeThatFits(maxDim, maps, shape) {
+  const { quota = 0, usage = 0 } = (await navigator.storage?.estimate?.().catch(() => null)) ?? {}
+  const need = maps * maxDim * maxDim * shape * 15 * 1.2
+  const room = quota - usage
+  return !quota || room > need ? maxDim : Math.max(320, Math.floor(maxDim * Math.sqrt(Math.max(0, room) / need)))
+}
+
 const until = async (test, ms = 120_000) => {
   const end = Date.now() + ms
   while (!test()) {
@@ -223,18 +235,37 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
     // throwing everything away.
     let dense = null
     let eased = null
+    let measured = false
     const why = []
+    const one = images.images[0]
+    const shape = Math.min(one.width, one.height) / Math.max(one.width, one.height) || 0.75
     for (const ease of EASES) {
+      // Thinning out depth pictures helps only where there are some.
+      if (!ease.maxDim && !measured) continue
       if (ease.maxDim) {
         if (ease.maxDim > 1 && !ease.plain && level.depth.maxDim <= ease.maxDim) continue
         begin('depth')
         const depth = { ...level.depth }
         if (ease.maxDim > 1) Object.assign(depth, { maxDim: Math.min(ease.maxDim, depth.maxDim), maxSources: Math.min(6, depth.maxSources) })
         if (ease.plain) depth.minConsistent = 1
+        if (why.includes(NO_ROOM)) {
+          // The browser said no once, and what it did keep still takes up the room. From here
+          // the depth pictures stay in memory, small enough for that.
+          c.projects.setPersistenceAvailable(false)
+          depth.maxDim = Math.min(depth.maxDim, 640)
+        } else {
+          const fits = await sizeThatFits(depth.maxDim, Math.min(level.maps, cameras.length), shape)
+          if (fits < depth.maxDim) {
+            depth.maxDim = fits
+            eased = NO_ROOM
+          }
+        }
+        const mark = c.lines[c.lines.length - 1]
         const r = await pipeline.runComputeDepthMaps(depthRunSettings(depth, ease.plain ? { ...runtime, useGpu: false } : runtime))
         if (r?.cancelled) throw new ScanError('cancelled')
-        if (!r?.ok) {
-          why.push(r?.reason || lastError(c))
+        measured = !!r?.ok && recon.depthMapCount > 0
+        if (!measured) {
+          why.push(reasonOf(c.lines.slice(c.lines.lastIndexOf(mark) + 1).find((l) => l.level === 'error')?.message || r?.reason || lastError(c)))
           continue
         }
       }
@@ -243,10 +274,10 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
       if (r?.cancelled) throw new ScanError('cancelled')
       dense = r?.ok ? recon.mainDenseCloud : null
       if (dense?.count) {
-        if (ease !== EASES[0]) eased = why.filter(Boolean).pop() || 'not enough memory'
+        if (ease !== EASES[0]) eased ??= why.filter(Boolean).pop() || 'not enough memory'
         break
       }
-      why.push(r?.reason || lastError(c))
+      why.push(reasonOf(r?.reason || lastError(c)))
       c.log.log(`Roundabout: no points (${why[why.length - 1] || 'no reason given'}), trying again with less detail`, 'warn', 'Dense')
     }
     if (!dense?.count) throw new ScanError('no-depth', why.filter(Boolean).join(' | '))
@@ -266,6 +297,7 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
       },
     }
   } finally {
+    c.projects.setPersistenceAvailable(true)
     for (const s of stops) s()
   }
 }

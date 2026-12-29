@@ -128,7 +128,10 @@ async function cut({ key, file, box = null, points = [], not = [], whole = false
     const list = await ask(box, points, not)
     // Four answers: the first for clear prompts, then a part, a bigger part and the whole.
     pick = whole ? list.reduce((a, b) => (b.sure > a.sure + 0.08 || (b.sure > a.sure - 0.08 && b.area > a.area && b.area < 0.8) ? b : a)) : list[0]
-    if (points.length || whole) [pick] = await ask(box, points, not, pick.raw)
+    if (points.length || whole) {
+      const again = (await ask(box, points, not, pick.raw)).filter((c) => !whole || c.area > pick.area * 0.8)
+      pick = best([pick, ...again], (c) => c.sure - 0.02 * c.rough)
+    }
   }
   return { w: LOW, h: LOW, data: tidy(Uint8Array.from(pick.raw, (v) => (v > 0 ? 1 : 0)), LOW, LOW), sure: pick.sure }
 }

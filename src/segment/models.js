@@ -1,5 +1,7 @@
 // The segmentation models: where they come from, how big they are and whose they are.
 // They load only when someone asks for them, and stay on the device after that.
+import { steadyFetch } from './steady.js'
+
 export const SHELF = 'models-v1' // not "roundabout-…": a new app version keeps them
 
 export const SAM2 = {
@@ -29,21 +31,10 @@ export async function modelFile(url, onFraction) {
     onFraction?.(1)
     return kept.arrayBuffer()
   }
-  const answer = await fetch(url)
+  const answer = await steadyFetch(url, { onFraction })
   // A host answers a missing file with a web page, which is no model.
-  if (!answer.ok || /text\/html/.test(answer.headers.get('content-type') ?? '')) throw new Error(`The model file is missing: ${url}`)
-  const total = Number(answer.headers.get('content-length')) || 0
-  const parts = []
-  let got = 0
-  const reader = answer.body.getReader()
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    parts.push(value)
-    got += value.length
-    if (total) onFraction?.(Math.min(1, got / total))
-  }
-  const whole = new Blob(parts)
+  if (/text\/html/.test(answer.headers.get('content-type') ?? '')) throw new Error(`The model file is missing: ${url}`)
+  const whole = await answer.blob()
   await shelf?.put(url, new Response(whole)).catch(() => {}) // no room: it loads again next time
   onFraction?.(1)
   return whole.arrayBuffer()

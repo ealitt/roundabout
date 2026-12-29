@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { carve, depthPictures, fillFromCarve, insideMasks, viewOf } from '../../src/geometry/carve.js'
 import { promptFor } from '../../src/segment/prompts.js'
+import { steadyFetch } from '../../src/segment/steady.js'
 import { tidy } from '../../src/segment/tidy.js'
 import { checkLever, getLever, LEVERS, tuned } from '../../src/engine/levers.js'
 import { getQuality, QUALITY_LEVELS } from '../../src/engine/quality.js'
@@ -121,5 +122,33 @@ describe('keeping the lens facts of a painted photo', () => {
     expect(String.fromCharCode(...part.subarray(4, 8))).toBe('Exif')
     expect(new DataView(part.buffer).getUint16(10 + 8 + 2 + 8, true)).toBe(1)
     expect(await exifOf(new Blob([Uint8Array.of(0x89, 0x50, 0x4e, 0x47)]))).toBe(null)
+  })
+})
+
+describe('a download over a bad line', () => {
+  const file = Uint8Array.from({ length: 40 * 1024 * 1024 }, (_, i) => i % 251)
+  const host = ({ ranges = true, breaks = [] } = {}) => {
+    let calls = 0
+    return async (url, { headers }) => {
+      if (breaks.includes(calls++)) throw new TypeError('network error')
+      if (!ranges) return new Response(file)
+      const [from, to] = headers.Range.slice(6).split('-').map(Number)
+      return new Response(file.slice(from, to + 1), { status: 206, headers: { 'content-range': `bytes ${from}-${to}/${file.length}` } })
+    }
+  }
+  const same = async (r) => Buffer.compare(Buffer.from(await r.arrayBuffer()), Buffer.from(file)) === 0
+  it('goes on from where it broke off', async () => {
+    const seen = []
+    const r = await steadyFetch('https://a.test/model.onnx', { get: host({ breaks: [1] }), onFraction: (f) => seen.push(f) })
+    expect(await same(r)).toBe(true)
+    expect(seen.at(-1)).toBe(1)
+  })
+  it('takes the whole file from a host that knows no pieces', async () => {
+    expect(await same(await steadyFetch('https://a.test/model.onnx', { get: host({ ranges: false }) }))).toBe(true)
+  })
+  it('gives up at once on a missing file', async () => {
+    let calls = 0
+    await expect(steadyFetch('https://a.test/none.onnx', { get: async () => (calls++, new Response('', { status: 404 })) })).rejects.toThrow('404')
+    expect(calls).toBe(1)
   })
 })

@@ -1,11 +1,14 @@
 // Finds a thing in a photo by its name (Grounding DINO tiny, through Transformers.js).
 import { AutoModelForZeroShotObjectDetection, AutoProcessor, env, RawImage } from '@huggingface/transformers'
+import { steadyFetch } from './steady.js'
 
 let ready = null
 async function open({ model, gpu, base }) {
   ready ??= (async () => {
     env.backends.onnx.wasm.wasmPaths = `${base}ort/`
     env.cacheKey = 'models-v1'
+    // The settings files are small; the model itself is one file of about 190 MB.
+    env.fetch = (url, init) => (/\.onnx(_data)?(\?|$)/.test(String(url)) && !new Headers(init?.headers).has('range') ? steadyFetch(url, { onFraction: (f) => self.postMessage({ progress: f }) }) : fetch(url, init))
     const sizes = new Map()
     const progress_callback = (p) => {
       if (p.status !== 'progress' || !p.total) return

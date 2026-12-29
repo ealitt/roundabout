@@ -195,6 +195,12 @@ third, depth pictures of 800 px, and last 480 px on the processor alone with poi
 photos agree on. The surface steps down in the same way. The report says when that happened
 and why (`builtWithLessDetail`), and a build that still fails shows the engine's own reason.
 
+The clay pot at High failed this way on the owner's computer, after every camera was in place.
+The same failure came back here in a private window: depth pictures wait in the browser's
+storage, 1.5 GB of them for 80 photos at High, and the browser refused the 53rd. The build now
+looks at the room first and picks a size that fits, and goes on with smaller ones if the
+browser still refuses.
+
 Safari and Firefox don't tell a page how much memory there is, and the engine then plans with
 2 GB. A desktop browser now gets 4 GB, and **Memory to use** under Advanced sets it by hand.
 
