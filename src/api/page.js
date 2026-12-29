@@ -124,7 +124,7 @@ const api = {
     const size = store.result.value.check.size
     const i = { width: 0, depth: 1, height: 2, longest: size.indexOf(Math.max(...size)) }[side]
     if (i === undefined) throw new Error('side must be width, depth, height or longest')
-    if (!(mm > 0) || mm > 100_000) throw new Error('mm must be the measured length in millimetres, above 0')
+    if (!(mm > 0) || mm > 100_000) throw new Error('mm must be the measured length in millimeters, above 0')
     store.sizeModel(size[i] / (store.current.value.model.edits.mmPerUnit ?? 1), mm)
     return api.report()
   },

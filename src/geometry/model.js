@@ -3,7 +3,7 @@
 //
 // model {
 //   solid     { pos, idx, col }              upright, base at z = 0, in the scan's own units
-//   textured  { pos, idx, uv, groups, pages } or null: the same surface with photo colour
+//   textured  { pos, idx, uv, groups, pages } or null: the same surface with photo color
 //   check     inspect(solid), made once at the end of a build
 //   cameras   [{ name, center, dir }]        upright
 //   edits     { turn: 3×3, crop: { min, max } | null, mmPerUnit: number | null }
@@ -50,8 +50,8 @@ const planesOf = (crop, full) => {
 }
 
 /**
- * The model as it leaves the app: turned, cropped and closed, in millimetres when a size
- * is set, standing on z = 0 and centred. The crop box is in turned coordinates.
+ * The model as it leaves the app: turned, cropped and closed, in millimeters when a size
+ * is set, standing on z = 0 and centered. The crop box is in turned coordinates.
  * → { solid, textured, caps, check, units: 'mm' | 'none' }
  */
 export function finished(model, { withTexture = false } = {}) {
@@ -103,7 +103,7 @@ function part(mesh, fromTriangle) {
     }
     return map.get(i)
   })
-  // One even colour: the cut shows an inside that no photo saw.
+  // One even color: the cut shows an inside that no photo saw.
   const mean = [0, 1, 2].map((a) => col.reduce((s, v, i) => (i % 3 === a ? s + v : s), 0) / (col.length / 3))
   return { pos: Float64Array.from(pos), idx: out, col: mesh.col ? Uint8Array.from(col, (_, i) => mean[i % 3]) : undefined }
 }

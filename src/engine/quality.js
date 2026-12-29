@@ -8,7 +8,7 @@
 // step         keep every n-th depth pixel when merging
 // mesh         detail of the surface: one more step means cells half as wide and about four
 //              times the triangles (6 is near 30,000 for a compact object, 9 near 2 million)
-// texture      photo texture card, or null for colours stored on the mesh points
+// texture      photo texture card, or null for colors stored on the mesh points
 export const QUALITY_LEVELS = [
   {
     id: 'preview',
@@ -40,7 +40,7 @@ export const QUALITY_LEVELS = [
     id: 'medium',
     label: 'Medium',
     summary: 'The everyday choice',
-    detail: 'Clean shape and colour for most prints and class work.',
+    detail: 'Clean shape and color for most prints and class work.',
     frames: 64,
     frameSize: 1920,
     detect: { maxDim: 2400, maxKeypoints: 8000 },

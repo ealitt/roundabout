@@ -33,7 +33,7 @@ that belong together sit together. Content looks different from controls.
 | Picking one of a list and working on it | List and detail | Two panes | Two screens, with a way back |
 | One main thing with settings beside it | Supporting pane | Main about two thirds, side 320 to 400 px | Settings above or below the main thing, never squeezed beside it |
 | One short task | Single column | At most 640 to 720 px wide | Full width with side margins |
-| A focused step over the page | Sheet or dialog | Centred, only as big as its content | Bottom sheet or full screen |
+| A focused step over the page | Sheet or dialog | Centered, only as big as its content | Bottom sheet or full screen |
 
 Pick one per screen. Name it in a comment or the commit message.
 
@@ -58,7 +58,7 @@ Base step 4 px. Use these and nothing between them:
 - **More empty space means more important.** Do not add a box where space will do.
 - **The container owns the space.** Use `gap` on the parent. Children have no outer margins.
 - **Dense in parts, never everywhere.** A grid of thumbnails may be tight if the page around it is open.
-- **Correct by eye last.** A round or pointed shape may need 1 or 2 px to look centred. Write why.
+- **Correct by eye last.** A round or pointed shape may need 1 or 2 px to look centered. Write why.
 
 ## 4. Sizes that people touch and read
 
@@ -96,7 +96,7 @@ Take real screenshots at 390, 820 and 1280, in light and dark, and go through th
 - [ ] One filled button
 - [ ] Text at 200% breaks nothing and hides nothing
 - [ ] Tab order follows reading order, and the focus ring is visible on every control
-- [ ] Nothing is said by colour alone
+- [ ] Nothing is said by color alone
 - [ ] Long names, zero items and 500 items have all been tried
 - [ ] Nothing important sits under a notch, a home bar or a keyboard
 

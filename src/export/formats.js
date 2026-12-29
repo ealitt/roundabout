@@ -1,7 +1,7 @@
 // Files a printer, a slicer or another 3D app can open. Every one starts from finished().
 import { strToU8, zipSync } from 'fflate'
 
-/** Binary STL. STL has no units; slicers read the numbers as millimetres. */
+/** Binary STL. STL has no units; slicers read the numbers as millimeters. */
 export function toStl({ pos, idx }) {
   const n = idx.length / 3
   const buffer = new ArrayBuffer(84 + n * 50)
@@ -31,7 +31,7 @@ export function toStl({ pos, idx }) {
 
 const short = (v) => String(Math.round(v * 10000) / 10000)
 
-/** 3MF: one closed object in millimetres. Slicers open it at the right size. */
+/** 3MF: one closed object in millimeters. Slicers open it at the right size. */
 export function to3mf({ pos, idx }, name = 'Scan') {
   const parts = []
   let text = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n<metadata name="Title">${escapeXml(name)}</metadata>\n<resources><object id="1" type="model" name="${escapeXml(name)}"><mesh><vertices>\n`
@@ -58,9 +58,9 @@ export function to3mf({ pos, idx }, name = 'Scan') {
   })
 }
 
-/** OBJ with its photo texture, zipped. Without a texture, colours go on the points. */
+/** OBJ with its photo texture, zipped. Without a texture, colors go on the points. */
 export function toObj({ solid, textured, caps }, pages, name = 'scan') {
-  const lines = ['# units: millimetres when a size was set', `mtllib ${name}.mtl`]
+  const lines = ['# units: millimeters when a size was set', `mtllib ${name}.mtl`]
   const files = {}
   let mtl = 'newmtl plain\nKd 0.72 0.72 0.70\n'
   let offset = 0

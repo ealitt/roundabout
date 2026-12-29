@@ -48,9 +48,10 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
   const p = place(pos, { R, center })
 
   let keep = null
+  let floor = 0
   const gap = pointGap(near, near.length / 3, reach * 2) / Math.sqrt(stride)
   if (table && removeTable) {
-    const floor = Math.max(table.noise * 3, gap * 1.2, reach * 0.006)
+    floor = Math.max(table.noise * 3, gap * 1.2, reach * 0.006)
     // Close to the table, a point that faces straight up is still the table: the noisy rim
     // around the contact line. The object's own sides face outwards there.
     const rim = Math.max(floor * 4, reach * 0.06)
@@ -62,7 +63,7 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
     if (!keep || topOf(p, keep) < rim * 1.5) keep = find() ?? keep
     else {
       // Under an overhang the photos mix object and table into thin flaps. They have the
-      // table's colour, or too few points, and sit low.
+      // table's color, or too few points, and sit low.
       const bad = lowStrays({ p, col, keep, count, floor, reach, height: topOf(p, keep), cell: Math.max(gap * 4, reach / 60) })
       keep = find((i) => isRim(i) || bad[i]) ?? keep
     }
@@ -82,7 +83,7 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
     }
   let base = new Float64Array(0)
   const cell = Math.max(gap * 1.5, height / 120)
-  if (isolated && flatBase) base = footprint(p, keep, count, { cell, height })
+  if (isolated && flatBase) base = footprint(p, keep, count, { cell, height, floor })
   const m = base.length / 2
   const total = kept.length + m
   const out = { count: total, pos: new Float64Array(total * 3), nrm: new Float32Array(total * 3), col: col ? new Uint8Array(total * 3) : null }
@@ -91,7 +92,7 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
     out.nrm.set(turn(R, [nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]]), k * 3)
     if (col) for (let a = 0; a < 3; a++) out.col[k * 3 + a] = col[i * 3 + a]
   })
-  // The underside: points just below the table, facing down, in the object's own colour.
+  // The underside: points just below the table, facing down, in the object's own color.
   if (m) {
     const seen = kept.filter((i) => p[i * 3 + 2] > height * 0.15)
     const low = col ? [0, 1, 2].map((a) => median((seen.length ? seen : kept).map((i) => col[i * 3 + a]))) : null
@@ -119,7 +120,7 @@ const topOf = (p, keep) => {
 
 /**
  * Points in the lowest third that look like the table or hang on by almost nothing.
- * Colour decides only as far as the two really differ: an object the colour of its table
+ * Color decides only as far as the two really differ: an object the color of its table
  * loses nothing here.
  */
 export function lowStrays({ p, col, keep, count, floor, reach, height, cell }) {
@@ -168,7 +169,49 @@ export function lowStrays({ p, col, keep, count, floor, reach, height, cell }) {
 export function closeObject({ mesh, base }) {
   let out = weld({ pos: Float64Array.from(mesh.pos), idx: Uint32Array.from(mesh.idx), col: mesh.col ? toBytes(mesh.col) : null })
   if (base) out = cutPlane(out, [0, 0, 1], 0).mesh
-  return dropCrumbs(out)
+  return spreadColor(dropCrumbs(out))
+}
+
+// WebSfM paints this where it has no point nearby, as on an underside.
+const NO_COLOR = [180, 180, 180]
+
+/** Unseen parts take the color of the surface around them instead of a flat gray. */
+export function spreadColor(mesh, none = NO_COLOR) {
+  const { col, idx } = mesh
+  if (!col) return mesh
+  const n = col.length / 3
+  const known = new Uint8Array(n)
+  let left = 0
+  for (let i = 0; i < n; i++) {
+    if (col[i * 3] === none[0] && col[i * 3 + 1] === none[1] && col[i * 3 + 2] === none[2]) left++
+    else known[i] = 1
+  }
+  if (!left || left === n) return mesh
+  const out = Uint8Array.from(col)
+  // Only triangles that still touch an unknown vertex, fewer on every round.
+  let open = Array.from({ length: idx.length / 3 }, (_, t) => t * 3)
+  while (left) {
+    const sum = new Map()
+    open = open.filter((t) => !known[idx[t]] || !known[idx[t + 1]] || !known[idx[t + 2]])
+    for (const t of open) for (let k = 0; k < 3; k++) {
+      const v = idx[t + k]
+      const w = idx[t + ((k + 1) % 3)]
+      for (const [to, from] of [[v, w], [w, v]]) {
+        if (known[to] || !known[from]) continue
+        const s = sum.get(to) ?? [0, 0, 0, 0]
+        for (let a = 0; a < 3; a++) s[a] += out[from * 3 + a]
+        s[3]++
+        sum.set(to, s)
+      }
+    }
+    if (!sum.size) break
+    for (const [v, s] of sum) {
+      for (let a = 0; a < 3; a++) out[v * 3 + a] = Math.round(s[a] / s[3])
+      known[v] = 1
+      left--
+    }
+  }
+  return { ...mesh, col: out }
 }
 
 export function toBytes(col) {

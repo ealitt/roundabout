@@ -1,4 +1,4 @@
-// GLB and USDZ through three.js. Both use metres with y up.
+// GLB and USDZ through three.js. Both use meters with y up.
 import * as THREE from 'three'
 
 export async function toScene(id, { solid, textured, caps, units }, pages) {
@@ -16,7 +16,7 @@ export async function toScene(id, { solid, textured, caps, units }, pages) {
     g.setIndex(new THREE.BufferAttribute(idx, 1))
     return g
   }
-  const coloured = (m) => {
+  const colored = (m) => {
     const g = geometry(m.pos, m.idx)
     if (m.col) {
       const c = new THREE.Color()
@@ -35,8 +35,8 @@ export async function toScene(id, { solid, textured, caps, units }, pages) {
       g.computeVertexNormals()
       root.add(new THREE.Mesh(id === 'usdz' ? compact(g) : g, new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0 })))
     }
-    if (caps?.idx.length) root.add(coloured(caps))
-  } else root.add(coloured(solid))
+    if (caps?.idx.length) root.add(colored(caps))
+  } else root.add(colored(solid))
   scene.updateMatrixWorld(true)
   if (id === 'glb') {
     const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js')

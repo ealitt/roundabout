@@ -19,7 +19,7 @@ const model = (edits = {}) => {
 }
 
 describe('a finished model', () => {
-  it('stands on the bed, centred, in millimetres once sized', () => {
+  it('stands on the bed, centered, in millimeters once sized', () => {
     const r = finished(model({ mmPerUnit: 10 }))
     expect(r.units).toBe('mm')
     expect(r.check.size.map(Math.round)).toEqual([20, 30, 40])
@@ -63,7 +63,7 @@ describe('files', () => {
     expect(v.getUint32(80, true)).toBe(box(2, 3, 4).idx.length / 3)
     expect(b.length).toBe(84 + 50 * v.getUint32(80, true))
   })
-  it('writes a 3MF in millimetres that keeps the name safe', () => {
+  it('writes a 3MF in millimeters that keeps the name safe', () => {
     const z = unzipSync(to3mf(finished(model({ mmPerUnit: 10 })).solid, 'A <b> & "c"'))
     expect(Object.keys(z)).toContain('[Content_Types].xml')
     const xml = strFromU8(z['3D/3dmodel.model'])
@@ -92,7 +92,7 @@ describe('choosing frames', () => {
     const p = pickFrames(samples.map((s, i) => ({ ...s, sharpness: i >= 70 && i < 78 ? 1 : s.sharpness })), 20)
     expect(p.some((x) => !x.use && x.t >= 7 && x.t < 7.8)).toBe(true)
   })
-  it('compares sharpness with the neighbours', () => {
+  it('compares sharpness with the neighbors', () => {
     expect(relativeSharpness([10, 10, 2, 10, 10])[2]).toBeCloseTo(0.2)
   })
   it('only drops photos that clearly failed', () => {

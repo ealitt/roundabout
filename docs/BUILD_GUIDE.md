@@ -60,13 +60,13 @@ Four screens, one job each. The supporting-pane layout (main area, 360 px side) 
 1. **Add.** One drop zone, then your scans, then three short tips on taking photos.
 2. **Set up.** Photos on the left. On the right the ring, the five levels, Create model. Nothing else is needed.
 3. **Building.** The points appear as they are found. Seven stages in plain words, one bar, Stop.
-4. **Model.** The object on a cutting mat with a millimetre grid. Prepare (Size, Crop, Turn), then Export.
+4. **Model.** The object on a cutting mat with a millimeter grid. Prepare (Size, Crop, Turn), then Export.
 
 **The ring** is the one drawing that belongs to this app. Each tick is a photo, in the
-order of your walk around the object. Grey ticks are left out. While it builds, ticks
+order of your walk around the object. Gray ticks are left out. While it builds, ticks
 turn green as each photo's position is found, so a gap in the ring is a gap in the walk.
 
-**The look** is a cutting mat under studio light: cool grey, mat green for actions, amber
+**The look** is a cutting mat under studio light: cool gray, mat green for actions, amber
 for measuring and cutting. Green never marks anything but an action or a success.
 
 Rules that came up while building:
@@ -90,7 +90,7 @@ work, and each step asks for three to six times more of it.
 | Depth map, long side px | 400 | 560 | 800 | 1280 | 2000 |
 | Photos compared per depth map | 4 | 5 | 7 | 8 | 10 |
 | Triangles, about | 30,000 | 130,000 | 130,000 | 500,000 | 2,000,000 |
-| Colour | on points | photo, low | photo, medium | photo, full | photo, full |
+| Color | on points | photo, low | photo, medium | photo, full | photo, full |
 
 These are first values, set by reasoning and one test object. Tune them with real photos
 on real laptops (section 9), and change only the table.
@@ -116,13 +116,13 @@ What our own steps do, since WebSfM has no idea of "an object on a table":
 - **Where to look** (`cameras.js`): the point nearest to all viewing directions is the object. A box around it limits all later work, which also makes it faster.
 - **The table** (`table.js`, `findTable`): the widest flat patch with every camera in front and almost nothing behind. It does not assume that photos are upright.
 - **The object** (`isolateObject`): points above the table, grouped by touching cells. The largest group near the middle wins, with close parts of real size.
-- **Scraps of table** (`lowStrays`): near the contact line, photos mix object and table into thin flaps. In the lowest third, small areas that have the table's colour, or too few points, are dropped. An object the colour of its table loses nothing.
+- **Scraps of table** (`lowStrays`): near the contact line, photos mix object and table into thin flaps. In the lowest third, small areas that have the table's color, or too few points, are dropped. An object the color of its table loses nothing.
 - **The underside** (`footprint`): no photo sees it. The lowest slice of the object, filled in, becomes a patch of points facing down.
 - **Flat and closed** (`solid.js`): the surface is cut at the table and the cut is filled. Every cut in the app closes this way, so a cropped model still prints.
 
 The result is stored in the scan's own units with the edits kept apart
 (`src/geometry/model.js`). Every export starts from `finished()`: turn, crop, close,
-scale to millimetres, centre, stand on zero.
+scale to millimeters, centre, stand on zero.
 
 **Where things live.** Scans are in IndexedDB. WebSfM's working files are in the browser's
 private file system and are deleted after each build. A rebuild starts from the photos,
@@ -153,21 +153,22 @@ processor cores and **no graphics card**. Height was the one length given.
 
 | Input | Level | Time | Placed | Closed | Volume | Shape error, middle value | Shape error, 90% under |
 |---|---|---|---|---|---|---|---|
-| 32 photos | Preview | 4 min 36 s | 32 of 32 | yes | 337.4 cm³ | 0.25 mm | 1.0 mm |
-| 24 s video, 32 frames | Preview | VTIME | 32 of 32 | yes | VOLV | VMED mm | VP90 mm |
-| 44 photos, with photo colour | Low | 13 min 45 s | 44 of 44 | yes | 335.0 cm³ | 0.21 mm | 0.6 mm |
+| 32 photos | Preview | 4 min 36 s | 32 of 32 | yes | 336.9 cm³ | 0.24 mm | 0.9 mm |
+| 24 s video, 32 frames | Preview | 4 min 39 s | 32 of 32 | yes | 357.6 cm³ | 0.26 mm | 3.7 mm |
+| 44 photos, with photo color | Low | 13 min 45 s | 44 of 44 | yes | 335.0 cm³ | 0.21 mm | 0.6 mm |
 
-The photo row's shape was measured again on the same points after the last geometry
-change. Low ran before its surface got finer, so its next numbers should be a little
-better. The largest errors, up to about 10 mm, are under the rock's overhang near the
-table, where no photo could see.
+The two Preview rows' shapes were measured again on the same points after the last
+geometry change. Low ran before its surface got finer, so its next numbers should be a
+little better. The video's volume is 6% too large: its frames never saw under one
+overhang, and that hollow was filled down to the table. Away from the lowest 8 mm, 90% of
+the surface is within 0.8 mm there too.
 
 WebGPU was run once on an emulated card with ten small photos, to check that the
 path works: 10 of 10 placed.
 
 Checked by hand in the same browser: a file that isn't a photo, photos with nothing on
 them, stopping and starting again, deleting a scan, opening offline, a GitHub Pages style
-address without the headers for threads, and all five file types.
+address without the headers for threads, and writing all five file types.
 
 **Not tested yet:** real photos, a real graphics card, Windows, Safari, a phone, Medium
 and above, and whether a slicer likes the files. Nobody but its builder has used it.
@@ -178,11 +179,12 @@ Each step ends with a check that a person or a session can run.
 
 1. **Real photos on a real laptop.** Three objects: one easy (rough stone or wood), one with thin parts, one plain. Two laptops: a Mac with Apple silicon, a Windows laptop with Intel graphics. Write down time, photos placed, and size error against calipers for each level. *Check:* a table in this file, and Medium under 10 minutes on both.
 2. **Tune the five levels** from that table. *Check:* each level is visibly better than the one before, and Preview is the fastest by far.
-3. **HEIC photos in Chrome.** Safari opens them, Chrome does not. Today the app explains it. A decoder in WebAssembly would remove the most likely stumble for iPhone users. Choose a maintained one, check its licence, load it only when a HEIC file arrives. *Check:* a folder straight from an iPhone works in Chrome on Windows.
+3. **HEIC photos in Chrome.** Safari opens them, Chrome does not. Today the app explains it. A decoder in WebAssembly would remove the most likely stumble for iPhone users. Choose a maintained one, check its license, load it only when a HEIC file arrives. *Check:* a folder straight from an iPhone works in Chrome on Windows.
 4. **Class trial.** Two students, no help, one object each. Note every pause. *Check:* both export a sized 3MF.
 5. **Video that wasn't filmed in order.** Two passes joined in one file already work through look-alike matching. Several separate videos do not. *Check:* two videos make one model.
 6. **A mask for difficult backgrounds.** For a turntable, where the background stands still, the background must be hidden from matching. WebSfM has the tools for it, but they need a model download. *Check:* a turntable video makes a whole object.
-7. **iPhone LiDAR.** A web page can't reach the sensor. Import a mesh or point cloud from a scanning app to set the size without calipers. *Check:* a scan with LiDAR lands within 2% of the measured size.
+7. **Hollows that no photo saw.** Today they are filled straight down. The table seen behind the object says where there must be air, so carve with it. *Check:* the test video's volume within 2%.
+8. **iPhone LiDAR.** A web page can't reach the sensor. Import a mesh or point cloud from a scanning app to set the size without calipers. *Check:* a scan with LiDAR lands within 2% of the measured size.
 
 ## 10. Known limits
 
@@ -191,13 +193,13 @@ Each step ends with a check that a person or a session can run.
 - The size is only as good as the one length you measure. Longer is better.
 - Phones can take the photos and open the app, but have little memory. Preview and Low only.
 - On GitHub Pages the first visit reloads once, to switch threads on.
-- Under a deep overhang, the flat base takes the shape of the lowest part that photos saw.
+- A hollow under an overhang that no photo saw is filled down to the table (step 7).
 
 ## 11. Decisions that belong to Eammon
 
 - The name. "Roundabout" is a working name. It lives in `src/config.js`, `index.html`, `public/manifest.webmanifest`, `package.json`, `mcp/` and a few storage keys.
 - Where it is hosted, and whether the repository becomes public. Free GitHub Pages needs a public one. Cloudflare Pages works from a private one.
-- A licence for his own part (`NOTICE.md`).
+- A license for his own part (`NOTICE.md`).
 
 ## Sources
 

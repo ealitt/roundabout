@@ -15,7 +15,7 @@ export const PROBLEMS = {
   },
   'no-matches': {
     title: 'The photos don’t overlap enough',
-    body: 'Neighbouring photos should share most of the view. Move a small step between photos and go all the way around.',
+    body: 'Neighboring photos should share most of the view. Move a small step between photos and go all the way around.',
   },
   'no-cameras': {
     title: 'The photos don’t join into one scene',

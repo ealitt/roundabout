@@ -16,7 +16,7 @@ an agent, read `AGENTS.md`.
 
 ## Rules
 
-- **`engine/` is WebSfM, copied. Never edit it.** Changes go in `PATCHES` in `scripts/sync-engine.mjs`. Its licence and notices stay with it.
+- **`engine/` is WebSfM, copied. Never edit it.** Changes go in `PATCHES` in `scripts/sync-engine.mjs`. Its license and notices stay with it.
 - Only `src/engine/pipeline.js`, `media.js` and `pick.js` may import from `engine/`.
 - The interface, the page API and the MCP server all act through `src/store/app.js`. Add an action there first, then expose it.
 - `src/geometry/` is pure: no Vue, no DOM, no engine. Each function there has a test.

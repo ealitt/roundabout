@@ -6,7 +6,7 @@ export const STAGES = [
   { id: 'cameras', label: 'Working out where each photo was taken', steps: { cameras: 1 }, share: 8 },
   { id: 'depth', label: 'Measuring depth', steps: { depth: 9, points: 1 }, share: 40 },
   { id: 'surface', label: 'Building the surface', steps: { clean: 2, surface: 8 }, share: 7 },
-  { id: 'colour', label: 'Adding colour', steps: { texture: 1 }, share: 7 },
+  { id: 'color', label: 'Adding color', steps: { texture: 1 }, share: 7 },
 ]
 
 /** Turns the engine's steps into one bar that only moves forward. */

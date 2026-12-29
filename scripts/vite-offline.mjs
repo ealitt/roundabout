@@ -40,7 +40,7 @@ export function offlineCopy() {
       const hash = createHash('sha256').update(files.sort().join('\n'))
       const html = bundle['index.html']
       if (html) hash.update(String(html.source))
-      // The licences travel with every build.
+      // The licenses travel with every build.
       const notices = ['LICENSE', 'THIRD_PARTY.md', 'src/wasm/third-party.json'].map((f) => `=== WebSfM ${f} ===\n${readFileSync(new URL(`../engine/${f}`, import.meta.url), 'utf8')}`)
       this.emitFile({ type: 'asset', fileName: 'notices.txt', source: notices.join('\n\n') })
       const list = ['./index.html', ...files.filter((f) => f !== 'index.html').map((f) => `./${f}`), './icon.svg', './manifest.webmanifest']

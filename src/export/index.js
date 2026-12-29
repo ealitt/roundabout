@@ -5,7 +5,7 @@ import { fileName, to3mf, toObj, toStl } from './formats.js'
 export const FORMATS = [
   { id: '3mf', label: '3MF', use: 'Best for 3D printing, keeps the size', ext: '3mf', type: 'model/3mf' },
   { id: 'stl', label: 'STL', use: 'Any slicer', ext: 'stl', type: 'model/stl' },
-  { id: 'obj', label: 'OBJ', use: 'With colour, zipped', ext: 'zip', type: 'application/zip' },
+  { id: 'obj', label: 'OBJ', use: 'With color, zipped', ext: 'zip', type: 'application/zip' },
   { id: 'glb', label: 'GLB', use: 'Web and Blender', ext: 'glb', type: 'model/gltf-binary' },
   { id: 'usdz', label: 'USDZ', use: 'iPhone and Mac', ext: 'usdz', type: 'model/vnd.usdz+zip' },
 ]

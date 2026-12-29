@@ -318,7 +318,7 @@ export function cropModel(crop) {
   current.value.model.edits.crop = crop ? { min: [...crop.min], max: [...crop.max] } : null
   edited()
 }
-/** Set the real size: `length` in the model's own units is `mm` millimetres. */
+/** Set the real size: `length` in the model's own units is `mm` millimeters. */
 export function sizeModel(length, mm) {
   if (!(length > 0) || !(mm > 0)) throw new Error('A size needs two different points and a length above 0')
   current.value.model.edits.mmPerUnit = mm / length

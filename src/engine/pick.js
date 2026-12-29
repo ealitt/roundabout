@@ -1,7 +1,7 @@
 // Which photos and video frames to use. Pure.
 import { median } from '../geometry/cameras.js'
 
-/** How sharp each value is next to its neighbours: 1 = typical, below 0.6 = blurry. */
+/** How sharp each value is next to its neighbors: 1 = typical, below 0.6 = blurry. */
 export function relativeSharpness(values, window = 7) {
   return values.map((v, i) => {
     const around = values.slice(Math.max(0, i - window), i + window + 1)

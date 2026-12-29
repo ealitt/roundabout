@@ -246,7 +246,7 @@ export async function textureFrom({ mesh, card, onStep }) {
   const { recon, pipeline, compute } = core
   recon.importCloud({ nVerts: mesh.pos.length / 3, count: mesh.idx.length / 3, pos: mesh.pos.slice(), idx: mesh.idx.slice(), col: mesh.col?.slice() ?? null }, 'surface')
   const source = recon.clouds[recon.clouds.length - 1]
-  // The surface shares the photos' frame, so the photos can colour it.
+  // The surface shares the photos' frame, so the photos can color it.
   source.imported = false
   const stop = watch(pipeline.progressFraction, (f) => onStep({ step: 'texture', fraction: f }))
   onStep({ step: 'texture', fraction: 0 })

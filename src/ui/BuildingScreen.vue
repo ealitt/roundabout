@@ -9,7 +9,7 @@ import { SceneView } from './sceneView.js'
 const host = ref(null)
 const view = shallowRef(null)
 const level = computed(() => getQuality(app.scan.quality))
-const stages = computed(() => STAGES.filter((s) => s.id !== 'colour' || level.value.texture))
+const stages = computed(() => STAGES.filter((s) => s.id !== 'color' || level.value.texture))
 const now = computed(() => stages.value.findIndex((s) => s.id === app.progress?.stage))
 const percent = computed(() => Math.min(99, Math.floor((app.progress?.fraction ?? 0) * 100)))
 const used = computed(() => plan.value.filter((p) => p.use))

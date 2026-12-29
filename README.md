@@ -3,7 +3,7 @@
 Photos of a small object in, a 3D model ready to print out. It runs in the browser on
 Mac, Windows and Chromebook, and nothing is uploaded.
 
-![The model screen, with a scanned rock on a millimetre grid](docs/images/model.png)
+![The model screen, with a scanned rock on a millimeter grid](docs/images/model.png)
 
 1. **Add** photos or a video.
 2. **Set up**: pick one of five levels, from Preview to Extra high, and press Create model.
@@ -34,5 +34,5 @@ After the first visit it also opens offline, and it can be installed as an app.
 ## Credit
 
 The photogrammetry is [WebSfM](https://github.com/felixdahle/websfm) by Felix Dahle (MIT),
-copied into `engine/` at a pinned commit. Its licence and all third-party notices are in
+copied into `engine/` at a pinned commit. Its license and all third-party notices are in
 [`engine/`](engine/). Interface type: Hanken Grotesk (SIL Open Font License).

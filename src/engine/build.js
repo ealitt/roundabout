@@ -1,4 +1,4 @@
-// One build, start to finish: chosen photos → a clean, closed, coloured model.
+// One build, start to finish: chosen photos → a clean, closed, colored model.
 import { toBytes, toPhotoFrame } from '../geometry/finish.js'
 import { geometry, stopGeometry } from '../geometry/finish.client.js'
 import { NO_EDITS } from '../geometry/model.js'
@@ -31,7 +31,7 @@ export async function buildModel({ source, level, fromVideo, options, onProgress
   const guard = () => {
     if (stopped) throw new ScanError('cancelled')
   }
-  const stages = level.texture ? STAGES : STAGES.filter((s) => s.id !== 'colour')
+  const stages = level.texture ? STAGES : STAGES.filter((s) => s.id !== 'color')
   const onStep = progressMeter(onProgress, stages)
   try {
     onStep({ step: 'frames' })
@@ -62,7 +62,7 @@ export async function buildModel({ source, level, fromVideo, options, onProgress
     if (level.texture) {
       const back = { ...solid, pos: toPhotoFrame(solid.pos, ready.frame) }
       const t = await textureFrom({ mesh: back, card: level.texture, onStep }).catch((err) => {
-        // A model without its photo colour is still a model.
+        // A model without its photo color is still a model.
         if (toScanError(err).code === 'cancelled') throw err
         return null
       })

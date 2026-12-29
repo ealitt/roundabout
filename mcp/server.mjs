@@ -139,7 +139,7 @@ tool(
 tool('turn_model', 'Turn the model a quarter turn about x (tip forward), y (tip sideways) or z (spin). Clears the crop.', { axis: z.enum(['x', 'y', 'z']) }, WRITE, ({ axis }) => call('turn', axis))
 tool(
   'export_model',
-  'Write the model to a file. 3mf is best for printing; stl for any slicer; obj, glb and usdz keep the colour. Print formats need set_size first.',
+  'Write the model to a file. 3mf is best for printing; stl for any slicer; obj, glb and usdz keep the color. Print formats need set_size first.',
   {
     format: z.enum(['3mf', 'stl', 'obj', 'glb', 'usdz']),
     path: z.string().optional().describe('File or folder to write to. Default: the Downloads folder'),

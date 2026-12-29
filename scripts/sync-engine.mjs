@@ -120,13 +120,13 @@ for (const file of [...seen].sort()) {
   else cpSync(file, to)
   bytes += statSync(to).size
 }
-// The licence and every notice travel with the code.
+// The license and every notice travel with the code.
 for (const f of ['LICENSE', 'THIRD_PARTY.md', 'licenses']) if (existsSync(join(up, f))) cpSync(join(up, f), join(out, f), { recursive: true })
 if (existsSync(join(src, 'wasm/third-party.json'))) cpSync(join(src, 'wasm/third-party.json'), join(out, 'src/wasm/third-party.json'))
 const { name, version, license } = JSON.parse(readFileSync(join(up, 'package.json'), 'utf8'))
 writeFileSync(join(out, 'package.json'), JSON.stringify({ name, version, license, private: true, type: 'module' }, null, 2) + '\n')
 writeFileSync(
   join(out, 'README.md'),
-  `# WebSfM engine (copied)\n\nCopied from https://github.com/${REPO} at commit \`${COMMIT}\` (version ${version}, ${license} licence, Felix Dahle).\nDo not edit these files. Run \`npm run sync-engine\` to rebuild them; our changes are listed in \`scripts/sync-engine.mjs\`.\n\n${seen.size} files.\n`,
+  `# WebSfM engine (copied)\n\nCopied from https://github.com/${REPO} at commit \`${COMMIT}\` (version ${version}, ${license} license, Felix Dahle).\nDo not edit these files. Run \`npm run sync-engine\` to rebuild them; our changes are listed in \`scripts/sync-engine.mjs\`.\n\n${seen.size} files.\n`,
 )
 console.log(`engine/: ${seen.size} files, ${(bytes / 1e6).toFixed(1)} MB. Packages it uses: ${[...packages].sort().join(', ')}`)

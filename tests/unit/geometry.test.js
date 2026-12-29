@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { focusOf } from '../../src/geometry/cameras.js'
-import { prepareObject } from '../../src/geometry/finish.js'
+import { prepareObject, spreadColor } from '../../src/geometry/finish.js'
 import { cutPlane, dropCrumbs, inspect, weld } from '../../src/geometry/solid.js'
-import { seeded } from '../../src/geometry/table.js'
+import { footprint, seeded } from '../../src/geometry/table.js'
 
 export function box(sx, sy, sz, n = 4) {
   // A closed box made of n×n quads a side, welded.
@@ -71,7 +71,7 @@ describe('finding the object', () => {
     ;[0, -s * 0.35 + 2, c * 0.35 - 1].forEach((v, i) => expect(f.center[i]).toBeCloseTo(v, 3))
   })
 
-  it('keeps the object, drops the table and its neighbour, and adds a base', () => {
+  it('keeps the object, drops the table and its neighbor, and adds a base', () => {
     const { cloud, cameras } = scene()
     const r = prepareObject({ cloud, cameras, focus: focusOf(cameras) })
     expect(r.report).toMatchObject({ table: true, isolated: true, base: true })
@@ -86,6 +86,29 @@ describe('finding the object', () => {
     const { cloud, cameras } = scene()
     const run = () => prepareObject({ cloud, cameras, focus: focusOf(cameras) }).points.pos
     expect(run()).toEqual(run())
+  })
+})
+
+describe('the underside', () => {
+  // A wide disc on a narrow foot: photos see the table under the rim.
+  const disc = (seen) => {
+    const pts = []
+    const keep = []
+    const add = (x, y, z, k) => (pts.push(x, y, z), keep.push(k))
+    for (let a = 0; a < 720; a++) for (let j = 0; j < 6; j++) add(Math.cos(a / 114.6), Math.sin(a / 114.6), 0.1 + j * 0.02, 1)
+    if (seen) for (let x = -1.2; x < 1.2; x += 0.015) for (let y = -1.2; y < 1.2; y += 0.015) if (Math.hypot(x, y) > 0.5) add(x, y, 0.001, 0)
+    return footprint(Float64Array.from(pts), Uint8Array.from(keep), keep.length, { cell: 0.04, height: 1, floor: 0.02 })
+  }
+  const widest = (xy) => xy.reduce((m, _, i) => (i % 2 ? m : Math.max(m, Math.hypot(xy[i], xy[i + 1]))), 0)
+  it('fills the lowest slice when nothing else is known', () => expect(widest(disc(false))).toBeGreaterThan(0.85))
+  it('never stands where a photo saw the table', () => expect(widest(disc(true))).toBeLessThan(0.62))
+  it('takes its color from around it', () => {
+    const b = box(1, 1, 1, 4)
+    const n = b.pos.length / 3
+    const col = new Uint8Array(n * 3)
+    for (let i = 0; i < n; i++) col.set(b.pos[i * 3 + 2] < 0.6 ? [180, 180, 180] : [90, 40, 20], i * 3)
+    const out = spreadColor({ ...b, col }).col
+    for (let i = 0; i < n; i++) expect([...out.slice(i * 3, i * 3 + 3)]).toEqual([90, 40, 20])
   })
 })
 

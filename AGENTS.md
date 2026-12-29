@@ -13,7 +13,7 @@ shows up in the person's own list of scans in that browser profile.
 5. `get_report`, then `view_model`. Look at the picture. A model can have good numbers and still be missing a side.
 6. Go higher only if `placedShare` is at least 0.9 **and** the picture is whole. Otherwise the fix is better photos, not a higher level.
 7. Ask the person for one measured length, then `set_size`. **Never guess a size.** Photos carry no scale.
-8. `export_model`: `3mf` for printing, `obj` or `glb` for colour.
+8. `export_model`: `3mf` for printing, `obj` or `glb` for color.
 
 Tell the person the numbers from `get_report`: photos placed, closed or not, size, triangles, time.
 
@@ -23,7 +23,7 @@ Tell the person the numbers from `get_report`: photos placed, closed or not, siz
 |---|---|---|---|
 | preview | 32 | 30,000 | Check that the photos work |
 | low | 44 | 130,000 | Judge size and shape |
-| medium | 64 | 130,000, with sharper shape and colour | Print and hand in |
+| medium | 64 | 130,000, with sharper shape and color | Print and hand in |
 | high | 100 | 500,000 | Keep fine detail |
 | extra | 150 | 2,000,000 | Get everything the photos hold |
 

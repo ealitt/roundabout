@@ -130,7 +130,7 @@ export function basis(normal) {
   return [e1, e2]
 }
 
-/** The typical gap between neighbouring points, from a voxel count at two sizes. */
+/** The typical gap between neighboring points, from a voxel count at two sizes. */
 export function pointGap(pos, count, extent) {
   // Surface points fill about (extent/cell)² cells until a cell holds about one point.
   let cell = extent / 24
@@ -229,48 +229,92 @@ export function isolateObject(p, count, { floor, reach, cell, skip = null }) {
 }
 
 /**
- * Points for the underside no photo saw. The lowest slice of the object, filled in,
- * gives the shape it touches the table with.
+ * Points for the underside no photo saw. The lowest slice of the object, filled in, gives
+ * the shape it stands on. Wherever a photo saw the table (points within `floor` of it),
+ * the object can't be touching it, so an overhang doesn't become a wide foot.
  * → Float64Array of x, y pairs, `cell` apart
  */
-export function footprint(p, keep, count, { cell, height }) {
-  for (const slice of [0.06, 0.12, 0.25]) {
-    const top = Math.max(height * slice, cell * 3)
-    let minX = Infinity
-    let minY = Infinity
-    let maxX = -Infinity
-    let maxY = -Infinity
-    const low = []
-    for (let i = 0; i < count; i++) {
-      if (!keep[i] || p[i * 3 + 2] > top) continue
-      const x = p[i * 3]
-      const y = p[i * 3 + 1]
-      low.push(x, y)
-      minX = Math.min(minX, x)
-      minY = Math.min(minY, y)
-      maxX = Math.max(maxX, x)
-      maxY = Math.max(maxY, y)
-    }
-    if (low.length < 40) continue
-    const pad = 6
-    const w = Math.ceil((maxX - minX) / cell) + 2 * pad
-    const h = Math.ceil((maxY - minY) / cell) + 2 * pad
-    if (w * h > 4_000_000) return footprint(p, keep, count, { cell: cell * 2, height })
-    let grid = new Uint8Array(w * h)
-    for (let i = 0; i < low.length; i += 2) {
-      grid[(Math.floor((low[i + 1] - minY) / cell) + pad) * w + Math.floor((low[i] - minX) / cell) + pad] = 1
-    }
-    // Close small gaps in the ring, fill what it surrounds, then undo the growth.
-    const grow = Math.min(pad - 2, 4)
-    for (let k = 0; k < grow; k++) grid = spreadCells(grid, w, h, 1)
-    fillInside(grid, w, h)
-    // One cell more than it grew: the underside must not stick out past the object.
-    for (let k = 0; k <= grow; k++) grid = spreadCells(grid, w, h, 0)
-    const out = []
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (grid[y * w + x]) out.push(minX + (x - pad + 0.5) * cell, minY + (y - pad + 0.5) * cell)
-    if (out.length >= 24) return Float64Array.from(out)
+export function footprint(p, keep, count, { cell, height, floor = 0 }) {
+  // Photos rarely see all of the contact line, so the ring of low points can have a gap.
+  // Try to close it gently first, then with a wider and wider reach.
+  const tries = [[0.06, 0], [0.12, 0], [0.25, 0], [0.12, 0.15], [0.12, 0.3], [0.25, 0.5]]
+  let best = null
+  for (const [slice, reach] of tries) {
+    const got = fillSlice(p, keep, count, { cell, top: Math.max(height * slice, cell * 3), reach, floor })
+    if (!got) continue
+    if (!best || got.share > best.share) best = got
+    if (got.share > 0.6) break
   }
-  return new Float64Array(0)
+  return best?.xy ?? new Float64Array(0)
+}
+
+// One slice, filled. `share`: how much of the outline's hull the filling covers.
+function fillSlice(p, keep, count, { cell, top, reach, floor }) {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  const low = []
+  for (let i = 0; i < count; i++) {
+    if (!keep[i] || p[i * 3 + 2] > top) continue
+    const x = p[i * 3]
+    const y = p[i * 3 + 1]
+    low.push([x, y])
+    minX = Math.min(minX, x)
+    minY = Math.min(minY, y)
+    maxX = Math.max(maxX, x)
+    maxY = Math.max(maxY, y)
+  }
+  if (low.length < 20) return null
+  const wide = Math.max(maxX - minX, maxY - minY)
+  if (wide / cell > 1500) return fillSlice(p, keep, count, { cell: cell * 2, top, reach, floor })
+  const grow = Math.max(4, Math.round((reach * wide) / cell / 2))
+  const pad = grow + 3
+  const w = Math.ceil((maxX - minX) / cell) + 2 * pad
+  const h = Math.ceil((maxY - minY) / cell) + 2 * pad
+  const at = (x, y) => (Math.floor((y - minY) / cell) + pad) * w + Math.floor((x - minX) / cell) + pad
+  let grid = new Uint8Array(w * h)
+  for (const [x, y] of low) grid[at(x, y)] = 1
+  // Close gaps in the ring, fill what it surrounds, then undo the growth and one cell
+  // more, so the underside doesn't stick out past the object.
+  for (let k = 0; k < grow; k++) grid = spreadCells(grid, w, h, 1)
+  fillInside(grid, w, h)
+  for (let k = 0; k <= grow; k++) grid = spreadCells(grid, w, h, 0)
+  const area = grid.reduce((n, v) => n + v, 0)
+  if (!area) return null
+  const share = (area * cell * cell) / (hullArea(low) || 1)
+
+  const table = new Uint8Array(w * h)
+  for (let i = 0; i < count; i++) {
+    if (keep[i] || Math.abs(p[i * 3 + 2]) > floor) continue
+    const [x, y] = [p[i * 3], p[i * 3 + 1]]
+    if (x < minX || y < minY || x > maxX || y > maxY) continue
+    if (table[at(x, y)] < 2) table[at(x, y)]++
+  }
+  const bare = grid.map((v, i) => (v && table[i] < 2 ? 1 : 0))
+  // Nearly all of it seen as table: then the seen points are noise, not evidence.
+  if (bare.reduce((n, v) => n + v, 0) > area * 0.15) grid = bare
+  const xy = []
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (grid[y * w + x]) xy.push(minX + (x - pad + 0.5) * cell, minY + (y - pad + 0.5) * cell)
+  return xy.length >= 24 ? { xy: Float64Array.from(xy), share } : null
+}
+
+function hullArea(points) {
+  const s = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const half = (list) => {
+    const out = []
+    for (const q of list) {
+      while (out.length > 1) {
+        const [a, b] = out.slice(-2)
+        if ((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]) > 0) break
+        out.pop()
+      }
+      out.push(q)
+    }
+    return out.slice(0, -1)
+  }
+  const hull = [...half(s), ...half(s.reverse())]
+  return Math.abs(hull.reduce((n, a, i) => n + a[0] * hull[(i + 1) % hull.length][1] - hull[(i + 1) % hull.length][0] * a[1], 0)) / 2
 }
 
 // Grow (value 1) or shrink (value 0) the filled cells by one.

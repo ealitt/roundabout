@@ -11,7 +11,7 @@ import { download } from '../export/download.js'
 const host = ref(null)
 const view = shallowRef(null)
 const tool = ref(null) // size · crop · turn
-const colour = ref(true)
+const color = ref(true)
 const points = ref([])
 const typed = ref('')
 const draft = ref(null) // crop being set
@@ -36,7 +36,7 @@ const shown = computed(() => {
 let first = true
 function show() {
   if (!view.value || !shown.value?.solid) return
-  view.value.setModel(shown.value, current.value.pages, { colour: colour.value })
+  view.value.setModel(shown.value, current.value.pages, { color: color.value })
   const { min, max, size: s } = shown.value.check
   const extent = Math.max(...s)
   view.value.setMat(extent * 1.6, matCell(extent * 1.6))
@@ -56,7 +56,7 @@ onMounted(() => {
   show()
 })
 onBeforeUnmount(() => view.value?.dispose())
-watch([shown, colour], show)
+watch([shown, color], show)
 watch(() => app.buildId, () => (first = true))
 
 function choose(id) {
@@ -116,7 +116,7 @@ async function save(format) {
   try {
     const file = await exportModel(current.value, format.id, app.scan.name)
     download(file)
-    exportNote.value = `${file.name} saved${file.units === 'mm' ? ' in millimetres' : ''}.`
+    exportNote.value = `${file.name} saved${file.units === 'mm' ? ' in millimeters' : ''}.`
   } catch (err) {
     exportNote.value = `The file couldn’t be made. ${err.message}`
   } finally {
@@ -138,7 +138,7 @@ const reset = reactive({ sure: false })
     <div class="stage">
       <div ref="host" class="canvas" :class="{ aim: tool === 'size' }" tabindex="0" role="img" aria-label="3D model. Drag, or use the arrow keys, to turn it." @pointerdown="press" @pointerup="release" @keydown="keys" />
       <div class="over">
-        <button class="button small" :aria-pressed="!colour" @click="colour = !colour">{{ colour ? 'Show shape only' : 'Show colour' }}</button>
+        <button class="button small" :aria-pressed="!color" @click="color = !color">{{ color ? 'Show shape only' : 'Show color' }}</button>
       </div>
       <p v-if="result && !result.solid" class="note empty">The crop leaves nothing. Widen it, or start over.</p>
       <p v-else class="legend small num" :class="{ soft: !sized }">
@@ -160,7 +160,7 @@ const reset = reactive({ sure: false })
               <h3>Measure one part of the real object</h3>
               <p class="small soft">{{ points.length === 0 ? 'Click two points on the model that you can also reach with a ruler or calipers.' : points.length === 1 ? 'Now click the second point.' : 'Type the real distance between them.' }}</p>
               <form v-if="points.length === 2" class="row line" @submit.prevent="useMeasure">
-                <label class="grow"><span class="sr">Real distance in millimetres</span><input id="length" v-model="typed" class="field num" inputmode="decimal" placeholder="Distance in mm" autocomplete="off" /></label>
+                <label class="grow"><span class="sr">Real distance in millimeters</span><input id="length" v-model="typed" class="field num" inputmode="decimal" placeholder="Distance in mm" autocomplete="off" /></label>
                 <button class="button main" :disabled="!(typedMm > 0)">Set size</button>
               </form>
             </div>

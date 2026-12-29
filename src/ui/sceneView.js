@@ -134,8 +134,8 @@ export class SceneView {
     this.draw()
   }
 
-  /** Show a finished model. `colour`: photo colour, or plain clay to judge the shape. */
-  setModel({ solid, textured, caps }, pages, { colour = true } = {}) {
+  /** Show a finished model. `color`: photo color, or plain clay to judge the shape. */
+  setModel({ solid, textured, caps }, pages, { color = true } = {}) {
     this.clear()
     this.clear(this.marks)
     this.pickable = []
@@ -151,7 +151,7 @@ export class SceneView {
       this.pickable.push(mesh)
       return mesh
     }
-    if (colour && textured && pages.length) {
+    if (color && textured && pages.length) {
       const g = geometry(textured)
       g.setAttribute('uv', new THREE.BufferAttribute(textured.uv, 2))
       const materials = pages.map((bytes) => {
@@ -170,17 +170,17 @@ export class SceneView {
       })
       for (const group of textured.groups) g.addGroup(group.start * 3, group.count * 3, group.page)
       add(g, materials)
-      if (caps?.idx.length) add(this.coloured(geometry(caps), caps.col), new THREE.MeshBasicMaterial({ vertexColors: !!caps.col, side: THREE.DoubleSide }))
+      if (caps?.idx.length) add(this.colored(geometry(caps), caps.col), new THREE.MeshBasicMaterial({ vertexColors: !!caps.col, side: THREE.DoubleSide }))
     } else {
       const g = geometry(solid)
       g.computeVertexNormals()
-      if (colour && solid.col) add(this.coloured(g, solid.col), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))
+      if (color && solid.col) add(this.colored(g, solid.col), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))
       else add(g, new THREE.MeshStandardMaterial({ color: 0xb9b4a8, roughness: 0.85, side: THREE.DoubleSide }))
     }
     this.content.quaternion.identity()
     this.draw()
   }
-  coloured(g, col) {
+  colored(g, col) {
     const c = new Float32Array(col.length)
     const t = new THREE.Color()
     for (let i = 0; i < col.length; i += 3) {
@@ -220,7 +220,7 @@ export class SceneView {
     if (!pos.length && !eyes.length) return
     const at = (list) => new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(list, 3))
     const cloud = at(pos)
-    if (col) this.coloured(cloud, col)
+    if (col) this.colored(cloud, col)
     const ring = at(eyes)
     this.content.add(
       new THREE.Points(cloud, new THREE.PointsMaterial({ size: 2.5, sizeAttenuation: false, vertexColors: !!col, color: col ? 0xffffff : 0x7d8c89 })),
