@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowR
 import PhotoCredit from './PhotoCredit.vue'
 import { getExample } from '../examples.js'
 import SpanSlider from './SpanSlider.vue'
-import { SceneView, matCell } from './sceneView.js'
+import { NO_VIEW, matCell, openView } from './sceneView.js'
 import { app, bounds, cropModel, current, edits, openBuild, resetEdits, result, sizeModel, turnModel } from '../store/app.js'
 import { getQuality } from '../engine/quality.js'
 import { finished } from '../geometry/model.js'
@@ -12,6 +12,7 @@ import { download } from '../export/download.js'
 
 const host = ref(null)
 const view = shallowRef(null)
+const blind = ref(false)
 const tool = ref(null) // size · crop · turn
 const color = ref(true)
 const points = ref([])
@@ -54,7 +55,8 @@ const boxOnScreen = (crop) => {
 const paintCrop = () => view.value?.setCrop(tool.value === 'crop' && draft.value ? boxOnScreen(draft.value) : null)
 
 onMounted(() => {
-  view.value = new SceneView(host.value)
+  view.value = openView(host.value)
+  blind.value = !view.value
   show()
 })
 onBeforeUnmount(() => view.value?.dispose())
@@ -65,7 +67,7 @@ function choose(id) {
   if (tool.value === 'crop' && draft.value) applyCrop()
   tool.value = tool.value === id ? null : id
   points.value = []
-  view.value.setMarks([])
+  view.value?.setMarks([])
   if (tool.value === 'crop') {
     const b = bounds.value
     const c = model.value.edits.crop
@@ -88,7 +90,7 @@ let down = null
 const press = (e) => (down = [e.clientX, e.clientY])
 function release(e) {
   if (tool.value !== 'size' || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return
-  const p = view.value.pick(e)
+  const p = view.value?.pick(e)
   if (!p) return
   points.value = points.value.length === 2 ? [p] : [...points.value, p]
   view.value.setMarks(points.value)
@@ -129,7 +131,7 @@ const keys = (e) => {
   const move = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.1], ArrowDown: [0, 0.1] }[e.key]
   if (!move) return
   e.preventDefault()
-  view.value.nudge(...move)
+  view.value?.nudge(...move)
 }
 const again = () => (app.screen = 'setup')
 const reset = reactive({ sure: false })
@@ -141,9 +143,10 @@ const example = computed(() => getExample(app.scan?.example))
     <div class="stage">
       <div ref="host" class="canvas" :class="{ aim: tool === 'size' }" tabindex="0" role="img" aria-label="3D model. Drag, or use the arrow keys, to turn it." @pointerdown="press" @pointerup="release" @keydown="keys" />
       <div class="over">
-        <button class="button small" :aria-pressed="!color" @click="color = !color">{{ color ? 'Show shape only' : 'Show color' }}</button>
+        <button v-if="!blind" class="button small" :aria-pressed="!color" @click="color = !color">{{ color ? 'Show shape only' : 'Show color' }}</button>
       </div>
       <p v-if="result && !result.solid" class="note empty">The crop leaves nothing. Widen it, or start over.</p>
+      <p v-else-if="blind" class="note empty">{{ NO_VIEW }}</p>
       <p v-else class="legend small num" :class="{ soft: !sized }">
         <template v-if="sized">{{ fmt(size[0]) }} × {{ fmt(size[1]) }} × {{ fmt(size[2]) }} mm. Small squares are {{ matCell(Math.max(...size) * 1.6) }} mm.</template>
         <template v-else>No real size yet</template>
@@ -238,7 +241,7 @@ const example = computed(() => getExample(app.scan?.example))
 .canvas.aim :deep(canvas) { cursor: crosshair; }
 .over { position: absolute; top: var(--s4); right: var(--s4); }
 .legend { position: absolute; left: var(--s4); bottom: var(--s4); padding: var(--s1) var(--s2); border-radius: var(--r1); background: color-mix(in srgb, var(--panel) 85%, transparent); }
-.empty { position: absolute; left: var(--s4); bottom: var(--s4); }
+.empty { position: absolute; left: var(--s4); right: var(--s4); bottom: var(--s4); max-width: 34rem; }
 .side { padding: var(--s5); border-left: 1px solid var(--line); background: var(--panel); overflow: auto; }
 .tool { border-bottom: 1px solid var(--line); }
 .toggle { all: unset; box-sizing: border-box; width: 100%; min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: var(--s3); cursor: pointer; font-weight: 600; }

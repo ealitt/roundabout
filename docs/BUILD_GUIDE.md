@@ -193,6 +193,10 @@ Checked by hand in the same browser: a file that isn't a photo, photos with noth
 them, stopping and starting again, deleting a scan, opening offline, a GitHub Pages style
 address without the headers for threads, and writing all five file types.
 
+**The live address** (December 29, 2026): the hound example ran there at Preview in a weak
+cloud browser with no graphics card, in 7 min 24 s, 60 of 60 placed, 21,060 triangles. That
+browser can't draw 3D, so the app now says so in place of an empty view.
+
 **Not tested yet:** a real video, a real graphics card, Windows, Safari, a phone, Medium
 and above, and whether a slicer likes the files. Nobody but its builder has used it.
 

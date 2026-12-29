@@ -4,10 +4,11 @@ import OrbitRing from './OrbitRing.vue'
 import { STAGES } from '../engine/stages.js'
 import { getQuality } from '../engine/quality.js'
 import { app, live, plan, stopBuild } from '../store/app.js'
-import { SceneView } from './sceneView.js'
+import { NO_VIEW, openView } from './sceneView.js'
 
 const host = ref(null)
 const view = shallowRef(null)
+const blind = ref(false)
 const level = computed(() => getQuality(app.scan.quality))
 const stages = computed(() => STAGES.filter((s) => s.id !== 'color' || level.value.texture))
 const now = computed(() => stages.value.findIndex((s) => s.id === app.progress?.stage))
@@ -17,8 +18,9 @@ const stopping = ref(false)
 const clock = ref('')
 let timer
 onMounted(() => {
-  view.value = new SceneView(host.value)
-  if (live.value) view.value.setLive(live.value)
+  view.value = openView(host.value)
+  blind.value = !view.value
+  if (live.value) view.value?.setLive(live.value)
   timer = setInterval(() => {
     const s = Math.floor((Date.now() - (app.progress?.startedAt ?? Date.now())) / 1000)
     clock.value = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
@@ -38,7 +40,8 @@ const stop = () => {
 <template>
   <div class="panes">
     <div ref="host" class="stage" role="img" aria-label="Points found so far, with a marker for each photo's position">
-      <p v-if="!live" class="wait soft">Your object appears here once the photos are matched.</p>
+      <p v-if="blind" class="wait soft"><span class="tell">{{ NO_VIEW }}</span></p>
+      <p v-else-if="!live" class="wait soft">Your object appears here once the photos are matched.</p>
     </div>
     <aside class="side stack loose">
       <OrbitRing :items="used" :placed="live?.placed ?? 0" :label="`${live?.placed ?? 0} of ${used.length} photos placed`" class="ring">
@@ -59,6 +62,7 @@ const stop = () => {
 .stage { position: relative; min-height: 0; background: var(--stage); overflow: hidden; }
 .stage :deep(canvas) { position: absolute; inset: 0; touch-action: none; }
 .wait { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: var(--s5); text-align: center; }
+.tell { max-width: 26rem; }
 .side { padding: var(--s5); border-left: 1px solid var(--line); background: var(--panel); overflow: auto; }
 .ring { align-self: center; max-width: 200px; flex: none; }
 .count { font-size: 2rem; letter-spacing: -0.02em; }

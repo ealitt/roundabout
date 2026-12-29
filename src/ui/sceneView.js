@@ -14,6 +14,17 @@ function themeColor(name) {
   return new THREE.Color(c || css(name))
 }
 
+/** A view in `host`, or null where the browser can't draw 3D. Building and exporting still work. */
+export function openView(host) {
+  try {
+    return new SceneView(host)
+  } catch (err) {
+    console.warn('[view]', err)
+    return null
+  }
+}
+export const NO_VIEW = 'This browser can’t show 3D. You can still build and export. To see the model, turn on graphics acceleration in the browser’s settings, or try another browser.'
+
 export class SceneView {
   constructor(host) {
     this.host = host
