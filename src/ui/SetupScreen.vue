@@ -85,8 +85,8 @@ details[open] summary::after { content: '\2212'; }
 .check input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--mat); flex: none; }
 .check small { display: block; font-size: 0.875rem; }
 @media (max-width: 899px) {
-  .panes { grid-template-columns: minmax(0, 1fr); align-content: start; }
-  .side { order: -1; border-left: 0; border-bottom: 1px solid var(--line); }
+  .panes { flex: none; grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .side { order: -1; overflow: visible; border-left: 0; border-bottom: 1px solid var(--line); }
   .shots { overflow: visible; padding: var(--s4); }
   .grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
 }

@@ -60,6 +60,12 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
     keep = find(isRim)
     // Something as flat as a coin is all rim: then height alone decides.
     if (!keep || topOf(p, keep) < rim * 1.5) keep = find() ?? keep
+    else {
+      // Under an overhang the photos mix object and table into thin flaps. They have the
+      // table's colour, or too few points, and sit low.
+      const bad = lowStrays({ p, col, keep, count, floor, reach, height: topOf(p, keep), cell: Math.max(gap * 4, reach / 60) })
+      keep = find((i) => isRim(i) || bad[i]) ?? keep
+    }
   }
   const isolated = !!keep
   if (!keep) {
@@ -85,9 +91,10 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
     out.nrm.set(turn(R, [nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]]), k * 3)
     if (col) for (let a = 0; a < 3; a++) out.col[k * 3 + a] = col[i * 3 + a]
   })
-  // The underside: points just below the table, facing down, in the object's own low colour.
+  // The underside: points just below the table, facing down, in the object's own colour.
   if (m) {
-    const low = col ? [0, 1, 2].map((a) => median(kept.filter((i) => p[i * 3 + 2] < height * 0.15).map((i) => col[i * 3 + a]))) : null
+    const seen = kept.filter((i) => p[i * 3 + 2] > height * 0.15)
+    const low = col ? [0, 1, 2].map((a) => median((seen.length ? seen : kept).map((i) => col[i * 3 + a]))) : null
     for (let j = 0; j < m; j++) {
       const k = kept.length + j
       out.pos.set([base[j * 2], base[j * 2 + 1], -cell * 1.5], k * 3)
@@ -108,6 +115,53 @@ const topOf = (p, keep) => {
   let top = 0
   for (let i = 0; i < keep.length; i++) if (keep[i] && p[i * 3 + 2] > top) top = p[i * 3 + 2]
   return top
+}
+
+/**
+ * Points in the lowest third that look like the table or hang on by almost nothing.
+ * Colour decides only as far as the two really differ: an object the colour of its table
+ * loses nothing here.
+ */
+export function lowStrays({ p, col, keep, count, floor, reach, height, cell }) {
+  const bad = new Uint8Array(count)
+  const low = height * 0.33
+  const bin = (i) => (col[i * 3] >> 5) * 64 + (col[i * 3 + 1] >> 5) * 8 + (col[i * 3 + 2] >> 5)
+  let odds = null
+  if (col) {
+    const table = new Float64Array(512).fill(0.5)
+    const thing = new Float64Array(512).fill(0.5)
+    let nt = 256
+    let no = 256
+    for (let i = 0; i < count; i++) {
+      const z = p[i * 3 + 2]
+      if (keep[i] && z > low) {
+        thing[bin(i)]++
+        no++
+      } else if (Math.abs(z) < floor && Math.hypot(p[i * 3], p[i * 3 + 1]) < reach) {
+        table[bin(i)]++
+        nt++
+      }
+    }
+    odds = table.map((v, k) => Math.log(v / nt) - Math.log(thing[k] / no))
+  }
+  // Judged by small cells, not by single points, so a speckled object keeps its speckles.
+  const cells = new Map()
+  const keyOf = (i) => (Math.floor(p[i * 3] / cell) + 4096) * 67108864 + (Math.floor(p[i * 3 + 1] / cell) + 4096) * 8192 + Math.floor(p[i * 3 + 2] / cell) + 4096
+  for (let i = 0; i < count; i++) {
+    if (!keep[i]) continue
+    const k = keyOf(i)
+    const c = cells.get(k) ?? { n: 0, odds: 0 }
+    c.n++
+    if (odds) c.odds += odds[bin(i)]
+    cells.set(k, c)
+  }
+  const usual = median([...cells.values()].map((c) => c.n))
+  for (let i = 0; i < count; i++) {
+    if (!keep[i] || p[i * 3 + 2] > low) continue
+    const c = cells.get(keyOf(i))
+    if (c.n < usual * 0.12 || c.odds / c.n > 0.7) bad[i] = 1
+  }
+  return bad
 }
 
 /** The surface, cut flat at the table and closed. → mesh, upright */

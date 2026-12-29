@@ -28,6 +28,7 @@ import { pageBytes } from '../../engine/src/core/bigArray.js'
 import { focusOf } from '../geometry/cameras.js'
 import { toBytes } from '../geometry/finish.js'
 import { ScanError } from './errors.js'
+import { surfaceSettings } from './surface.js'
 
 const PROJECT_NAME = 'roundabout-build'
 let core = null
@@ -164,18 +165,18 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
     await nextTick()
 
     begin('features')
-    check(
-      await pipeline.runDetect({
-        detector: 'sift',
-        ...DETECT_SIFT_DEFAULTS,
-        maxDimMode: 'absolute',
-        ...level.detect,
-        overwrite: true,
-        useGpu: runtime.useGpu,
-        memBudgetBytes: runtime.memBudgetBytes,
-      }),
-      'no-features',
-    )
+    const found = await pipeline.runDetect({
+      detector: 'sift',
+      ...DETECT_SIFT_DEFAULTS,
+      maxDimMode: 'absolute',
+      ...level.detect,
+      overwrite: true,
+      useGpu: runtime.useGpu,
+      memBudgetBytes: runtime.memBudgetBytes,
+    })
+    if (found?.cancelled) throw new ScanError('cancelled')
+    // One blank photo must not stop the build: it is only left unplaced.
+    if (images.images.filter((i) => (i.kpCount ?? 0) > 0).length < 3) throw new ScanError('no-features', found?.reason)
 
     begin('matching')
     const n = images.images.length
@@ -238,19 +239,7 @@ export async function surfaceFrom({ points, level, onStep }) {
   const { mesh } = await meshify(
     {
       dense: { count, pos, nrm, col },
-      settings: {
-        depth: 0,
-        leafSpacings: level.leaf,
-        maxTriangles: level.triangles,
-        screening: 4,
-        trim: 'off',
-        fillHoles: true,
-        removeFloaters: true,
-        minPiecePct: 5,
-        distanceTrim: 0,
-        colorize: true,
-        tiles: 'off',
-      },
+      settings: surfaceSettings(level),
     },
     {
       onLog: (m, l) => core.log.log(m, l, 'Products'),

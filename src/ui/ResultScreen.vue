@@ -256,8 +256,8 @@ const reset = reactive({ sure: false })
 .facts dt { color: var(--soft); }
 .facts dd { margin: 0; }
 @media (max-width: 899px) {
-  .panes { grid-template-columns: minmax(0, 1fr); }
+  .panes { flex: none; grid-template-columns: minmax(0, 1fr); }
   .stage { height: 56dvh; position: sticky; top: 0; z-index: 1; }
-  .side { border-left: 0; padding: var(--s4); }
+  .side { border-left: 0; padding: var(--s4); overflow: visible; }
 }
 </style>

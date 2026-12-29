@@ -77,11 +77,14 @@ onMounted(loadScans)
 .steps li { padding-block: var(--s1); border-bottom: 2px solid transparent; }
 .steps .now { color: var(--ink); font-weight: 650; border-color: var(--mat); }
 main { min-height: 0; display: flex; flex-direction: column; }
-.problem { margin: var(--s4) var(--s4) 0; flex-wrap: nowrap; }
+.problem { margin: var(--s4); flex-wrap: nowrap; }
 @media (max-width: 719px) {
   .bar { grid-template-columns: auto 1fr; }
   .steps { display: none; }
   .title { justify-self: end; max-width: 56vw; }
 }
-@media (max-width: 899px) { .shell.setup, .shell.result { height: auto; } }
+@media (max-width: 899px) {
+  .shell.setup, .shell.result { height: auto; }
+  .setup main, .result main { min-height: auto; }
+}
 </style>
