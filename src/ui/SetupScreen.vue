@@ -1,7 +1,8 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import OrbitRing from './OrbitRing.vue'
 import QualityPicker from './QualityPicker.vue'
+import { graphicsCard } from '../engine/device.js'
 import { addFiles, app, build, openBuild, plan, setOption, setQuality, thumbUrl, toggleItem, tooFew, usedCount } from '../store/app.js'
 
 const quality = computed({ get: () => app.scan.quality, set: setQuality })
@@ -15,6 +16,11 @@ const add = (e) => {
   if (e.target.files.length) addFiles(e.target.files, { into: app.scan })
   e.target.value = ''
 }
+const slow = ref(false)
+onMounted(async () => {
+  const card = await graphicsCard()
+  slow.value = !card || card.software
+})
 const describe = (p, i) => `${isVideo.value ? 'Frame' : 'Photo'} ${i + 1}${p.use ? '' : `, left out${p.reason ? `: ${p.reason}` : ''}`}`
 </script>
 
@@ -50,6 +56,7 @@ const describe = (p, i) => `${isVideo.value ? 'Frame' : 'Photo'} ${i + 1}${p.use
       </OrbitRing>
       <QualityPicker v-model="quality" />
       <p v-if="tooFew" class="note small"><strong>Only {{ usedCount }} {{ word }}.</strong> Fewer than 20 often leaves holes. You can still try a Preview.</p>
+      <p v-if="slow" class="note small"><strong>This browser isn’t using a graphics card.</strong> Builds still work, but Medium and above can take an hour or more. Try current Chrome or Edge.</p>
       <button class="button main big" :disabled="usedCount < 3 || !!app.reading" @click="build">Create model</button>
       <button v-if="last" class="button" @click="openBuild(last.id)">Back to the last model</button>
       <details>

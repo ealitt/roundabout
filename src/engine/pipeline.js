@@ -27,6 +27,7 @@ import { meshify, releaseIdleWorkers, stopRun, resetRun } from '../../engine/src
 import { pageBytes } from '../../engine/src/core/bigArray.js'
 import { focusOf } from '../geometry/cameras.js'
 import { toBytes } from '../geometry/finish.js'
+import { graphicsCard } from './device.js'
 import { ScanError } from './errors.js'
 import { surfaceSettings } from './surface.js'
 
@@ -102,19 +103,8 @@ export function engineLog() {
 /** What this device offers, in plain facts. */
 export async function deviceReport() {
   const c = boot()
-  let gpu = null
-  try {
-    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })
-    if (adapter) {
-      const i = adapter.info ?? {}
-      const text = [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(' ')
-      gpu = { name: text || 'graphics card', software: !!adapter.isFallbackAdapter || /swiftshader|llvmpipe|basic render/i.test(text) }
-    }
-  } catch {
-    /* no WebGPU here */
-  }
   return {
-    gpu,
+    gpu: await graphicsCard(),
     threads: globalThis.crossOriginIsolated === true,
     cores: navigator.hardwareConcurrency ?? null,
     memoryBudgetGb: Math.round(c.compute.memBudgetGb.value * 10) / 10,
@@ -129,7 +119,7 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
   const c = boot()
   const { pipeline, recon, images, compute } = c
   // A software "graphics card" is slower than the engine's own processor path.
-  const { gpu } = await deviceReport()
+  const gpu = await graphicsCard()
   const runtime = {
     useGpu: compute.useGpu.value && !!gpu && !gpu.software,
     memBudgetBytes: compute.memBudgetBytes.value,

@@ -78,16 +78,17 @@ Rules that came up while building:
 
 ## 5. The five levels
 
-The table is `src/engine/quality.js`. Each step roughly doubles or triples the work.
+The table is `src/engine/quality.js`. Depth is most of the
+work, and each step asks for three to six times more of it.
 
 | | Preview | Low | Medium | High | Extra high |
 |---|---|---|---|---|---|
-| Photos or frames | 32 | 48 | 72 | 110 | 160 |
+| Photos or frames | 32 | 44 | 64 | 100 | 150 |
 | Video frame size, long side | 1280 | 1600 | 1920 | 3840 | as recorded |
 | Detail search, long side px | 1200 | 1600 | 2400 | 3200 | 4800 |
 | Points per photo | 3,500 | 5,000 | 8,000 | 12,000 | 20,000 |
-| Depth map, long side px | 400 | 640 | 960 | 1600 | 2400 |
-| Photos compared per depth map | 4 | 6 | 8 | 10 | 10 |
+| Depth map, long side px | 400 | 560 | 800 | 1280 | 2000 |
+| Photos compared per depth map | 4 | 5 | 7 | 8 | 10 |
 | Triangles, at most | 60,000 | 150,000 | 300,000 | 800,000 | 2,000,000 |
 | Colour | on points | photo, low | photo, medium | photo, full | photo, full |
 
@@ -115,6 +116,7 @@ What our own steps do, since WebSfM has no idea of "an object on a table":
 - **Where to look** (`cameras.js`): the point nearest to all viewing directions is the object. A box around it limits all later work, which also makes it faster.
 - **The table** (`table.js`, `findTable`): the widest flat patch with every camera in front and almost nothing behind. It does not assume that photos are upright.
 - **The object** (`isolateObject`): points above the table, grouped by touching cells. The largest group near the middle wins, with close parts of real size.
+- **Scraps of table** (`lowStrays`): near the contact line, photos mix object and table into thin flaps. In the lowest third, small areas that have the table's colour, or too few points, are dropped. An object the colour of its table loses nothing.
 - **The underside** (`footprint`): no photo sees it. The lowest slice of the object, filled in, becomes a patch of points facing down.
 - **Flat and closed** (`solid.js`): the surface is cut at the table and the cut is filled. Every cut in the app closes this way, so a cropped model still prints.
 
@@ -139,11 +141,26 @@ without the person's yes.
 | What | How | Time |
 |---|---|---|
 | Geometry: table, object, cuts, closing, measuring | `npm test` | seconds |
+| Geometry on a saved point cloud, for tuning | `node scripts/finish-offline.mjs <cloud.json> preview out.stl` | seconds |
 | The build | `npm run build` | seconds |
 | A whole scan through the MCP server | `node mcp/try.mjs <photos> preview <height mm> <folder>` | minutes |
 | Screens | Screenshots at 390, 820, 1280, light and dark | a minute |
 
-RESULTS_HERE
+### Results so far (December 29, 2026)
+
+One computer-made rock, 93.8 × 81.8 × 95.8 mm, 338.2 cm³, on a machine with four
+processor cores and **no graphics card**. Height was the one length given.
+
+| Input | Level | Time | Placed | Closed | Volume | Shape error, middle value | Shape error, 90% under |
+|---|---|---|---|---|---|---|---|
+RESULT_ROWS
+
+Checked by hand in the same browser: a file that isn't a photo, photos with nothing on
+them, stopping and starting again, deleting a scan, opening offline, a GitHub Pages style
+address without the headers for threads, and all five file types.
+
+**Not tested yet:** real photos, a real graphics card, Windows, Safari, a phone, Medium
+and above, and whether a slicer likes the files. Nobody but its builder has used it.
 
 ## 9. What is left, in order
 
