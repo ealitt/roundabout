@@ -47,6 +47,7 @@ export function offlineCopy() {
       for (const f of ['index.html', 'public/icon.svg', 'public/manifest.webmanifest', 'scripts/vite-offline.mjs']) hash.update(readFileSync(new URL(`../${f}`, import.meta.url)))
       // The licenses travel with every build.
       const notices = ['LICENSE', 'THIRD_PARTY.md', 'src/wasm/third-party.json'].map((f) => `=== WebSfM ${f} ===\n${readFileSync(new URL(`../engine/${f}`, import.meta.url), 'utf8')}`)
+      notices.unshift(`=== Roundabout LICENSE ===\n${readFileSync(new URL('../LICENSE', import.meta.url), 'utf8')}`)
       this.emitFile({ type: 'asset', fileName: 'notices.txt', source: notices.join('\n\n') })
       const list = ['./index.html', ...files.filter((f) => f !== 'index.html').map((f) => `./${f}`), './icon.svg', './manifest.webmanifest']
       this.emitFile({ type: 'asset', fileName: 'sw.js', source: worker(`roundabout-${hash.digest('hex').slice(0, 12)}`, list) })

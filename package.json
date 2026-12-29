@@ -4,7 +4,7 @@
   "private": true,
   "description": "Photos of a small object in, a printable 3D model out, in the browser",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

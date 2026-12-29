@@ -41,3 +41,8 @@ After the first visit it also opens offline, and it can be installed as an app.
 The photogrammetry is [WebSfM](https://github.com/felixdahle/websfm) by Felix Dahle (MIT),
 copied into `engine/` at a pinned commit. Its license and all third-party notices are in
 [`engine/`](engine/). Interface type: Hanken Grotesk (SIL Open Font License).
+
+## License
+
+MIT, see [LICENSE](LICENSE). The copied engine is MIT too, by its own author. Each example set
+keeps the license named in [CREDITS.md](public/examples/CREDITS.md).

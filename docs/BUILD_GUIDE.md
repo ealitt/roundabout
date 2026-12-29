@@ -228,7 +228,6 @@ Each step ends with a check that a person or a session can run.
 ## 11. Decisions that belong to the owner
 
 - The name. "Roundabout" is a working name. It lives in `src/config.js`, `index.html`, `public/manifest.webmanifest`, `package.json`, `mcp/` and a few storage keys.
-- A license for his own part (`NOTICE.md`).
 
 ## Sources
 
