@@ -181,7 +181,7 @@ export function closeObject({ mesh, base, open = false }) {
     out = dropCrumbs(out)
     const { size } = inspect(out)
     const long = Math.max(...size)
-    out = closeHoles(out, long * 0.6)
+    out = closeHoles(out, long * 0.6, long * 0.07)
     shell = !inspect(out).closed
     if (shell) {
       if (base) out = cutPlane(out, [0, 0, 1], 0, { close: false }).mesh

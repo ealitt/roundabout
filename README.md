@@ -1,18 +1,18 @@
 # Roundabout
 
-Photos of a small object in, a 3D model ready to print out. It runs in the browser on
+Photos, a video or an iPhone LiDAR scan in, a 3D model ready to print out. It runs in the browser on
 Mac, Windows and Chromebook, and nothing is uploaded.
 
 ![The model screen, with a stone hound scanned from 65 phone photos. Photos: Ascott Hound by Daniel Pett, CC BY 4.0](docs/images/model.png)
 
-1. **Add** photos or a video.
+1. **Add** photos, a video or a LiDAR scan.
 2. **Set up**: pick one of five levels, from Preview to Extra high, and press Create model.
 3. **Model**: the table is gone and the base is flat. Set the size from one measurement, crop, and export 3MF, STL, OBJ, GLB or USDZ.
 
 **Open it: https://ealitt.github.io/roundabout/**
 
-It comes with two real photo sets to try: a stone hound and a Buddha head. Who took them, and
-under which license: [CREDITS.md](public/examples/CREDITS.md).
+It comes with real scans to try: four photo sets, a phone video of a drone and an iPhone LiDAR
+scan of a chair. Who made them, and under which license: [CREDITS.md](public/examples/CREDITS.md).
 
 ## Run it
 
@@ -22,6 +22,13 @@ npm run dev
 ```
 
 Use a current Chrome or Edge. Safari 26 and Firefox work where WebGPU is on; without it, builds are slower.
+
+## iPhone LiDAR
+
+Safari doesn't let web pages use LiDAR, so there are two ways:
+
+- **Today, with nothing to build:** scan with 3d Scanner App or Stray Scanner (both free), and add the file here. The model comes out at its real size in seconds, or LiDAR gives the size to a finer model from the photos.
+- **Live:** the small app in [`ios/`](ios/README.md) shows this page with the LiDAR connected. You see the shape grow on the camera picture. It takes a Mac with Xcode to put it on your phone.
 
 ## Put it online
 

@@ -42,6 +42,8 @@ describe('closing what was never seen', () => {
     const some = closeHoles(half, 3)
     expect(inspect(some).openEdges).toBeLessThan(inspect(half).openEdges)
     expect(inspect(some).closed).toBe(false)
+    // A long rim that is nearly flat, like the edge of a cup, still gets its lid.
+    expect(inspect(closeHoles(half, 3, 0.2)).closed).toBe(true)
     const wall = inspect(thicken(some, 0.05))
     expect(wall.closed).toBe(true)
     // Half a sphere's skin, 0.05 thick.

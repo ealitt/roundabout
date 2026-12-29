@@ -29,7 +29,7 @@ import { focusOf, spreadViews } from '../geometry/cameras.js'
 import { toBytes } from '../geometry/finish.js'
 import { graphicsCard } from './device.js'
 import { ScanError } from './errors.js'
-import { COARSE, isTangled, NEAR, surfaceSettings } from './surface.js'
+import { COARSE, guessedShare, isBalloon, isTangled, NEAR, surfaceSettings } from './surface.js'
 
 const PROJECT_NAME = 'roundabout-build'
 let core = null
@@ -175,7 +175,7 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
         matcher: 'bruteforce',
         ...MATCH_DEFAULTS,
         // Video frames come in order. A set of photos is compared in full while that is quick.
-        strategy: fromVideo ? 'sequential' : n <= 80 ? 'exhaustive' : 'retrieval',
+        strategy: fromVideo ? 'sequential' : n <= 100 ? 'exhaustive' : 'retrieval',
         sequentialOverlap: 8,
         sequentialLoopClosure: !!fromVideo,
         ...level.match,
@@ -236,7 +236,7 @@ export async function surfaceFrom({ points, level, near = false, onStep }) {
   onStep({ step: 'surface', fraction: 0 })
   const { count, pos, nrm, col } = points
   const fine = level.mesh > COARSE
-  const copy = () => ({ count, pos: pos.slice(), nrm: nrm.slice(), col: fine ? null : (col?.slice() ?? null) })
+  const copy = () => ({ count, pos: pos.slice(), nrm: nrm.slice(), col: col?.slice() ?? null })
   const solve = async (depth, dense, share, near = 0) =>
     (
       await meshify(
@@ -251,14 +251,16 @@ export async function surfaceFrom({ points, level, near = false, onStep }) {
   // `near`: LiDAR points are few and even, so what was not seen can stay open from the start.
   let open = near
   let mesh = await solve(COARSE, copy(), fine ? [0, 0.15] : [0, 1], open ? NEAR : 0)
-  if (isTangled(mesh?.count ?? 0) && !open) {
+  const guessed = open ? null : guessedShare(mesh)
+  if (!open) core.log.log(`Roundabout: ${Math.round(guessed * 100)}% of the coarse surface has no point near it, ${mesh.count} triangles`, 'info', 'Products')
+  if (!open && (isTangled(mesh?.count ?? 0) || isBalloon(mesh))) {
     open = true
     mesh = await solve(COARSE, copy(), [0.15, 0.2], NEAR)
   }
   if (isTangled(mesh?.count ?? 0)) throw new ScanError('photos-disagree', `${mesh.count} triangles from ${count} points in a first, coarse surface`)
   if (fine) mesh = await solve(level.mesh, { count, pos, nrm, col }, [0.2, 1], open ? NEAR : 0)
   if (!mesh?.nVerts) throw new ScanError('no-surface')
-  return Object.assign(mesh, { open })
+  return Object.assign(mesh, { open, guessed })
 }
 
 /** Photo texture for a mesh in the photos' own frame. → textured mesh, or null when it can't. */

@@ -50,8 +50,11 @@ export function focusOf(cameras) {
     const scale = median(off) || 1e-9
     weights = off.map((o) => 1 / (1 + (o / (2 * scale)) ** 2))
   }
-  const distance = median(cameras.map((cam) => Math.hypot(...center.map((v, i) => v - cam.center[i]))))
-  const radius = median(cameras.map((cam) => (distance * cam.half) / cam.f))
+  const far = cameras.map((cam) => Math.hypot(...center.map((v, i) => v - cam.center[i])))
+  const distance = median(far)
+  // The photos that show the most decide how much belongs to it, not the ones up close.
+  const spans = cameras.map((cam, i) => (far[i] * cam.half) / cam.f).sort((a, b) => a - b)
+  const radius = Math.max((distance * median(cameras.map((cam) => cam.half / cam.f))), spans[Math.floor(spans.length * 0.9)])
   return { center, radius, distance }
 }
 

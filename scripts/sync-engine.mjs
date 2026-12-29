@@ -43,6 +43,22 @@ const ENTRIES = [
 // Text replacements, checked: a sync fails if upstream changed under one of them.
 const PATCHES = [
   {
+    file: 'workers/ops/depthMapFinish.js',
+    why: 'Background glued to the outline of the object is taken off by its color.',
+    find: `  await yieldNow()
+  const displayBlob`,
+    replace: `  const halo = trimHalo(dm.depth, rgb, dm.width, dm.height)
+  emit('log', [\`Depth maps: \${img.name} — \${halo} px of background taken off the outline\`, 'debug', 'Dense'])
+  await yieldNow()
+  const displayBlob`,
+  },
+  {
+    file: 'workers/ops/depthMapFinish.js',
+    why: 'As above.',
+    find: "import { costStats } from",
+    replace: "import { trimHalo } from '../../../../src/engine/halo.js'\nimport { costStats } from",
+  },
+  {
     file: 'core/i18n/index.js',
     why: 'The interface has its own words, so the German catalogue (555 KB) stays out.',
     find: "const LOADERS = { de: () => import('./de/index.js') }",

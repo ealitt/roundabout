@@ -54,7 +54,7 @@ const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', 
         <progress :value="app.reading.fraction" max="1" :aria-label="app.reading.label" />
       </div>
       <div v-else class="drop" :class="{ over }" @dragover.prevent="over = true" @dragleave="over = false" @drop.prevent="drop">
-        <h2>{{ onPhone ? 'Add photos or a video' : 'Drop photos or a video here' }}</h2>
+        <h2>{{ onPhone ? 'Add photos, a video or a LiDAR scan' : 'Drop photos, a video or a LiDAR scan here' }}</h2>
         <div class="row choose">
           <button v-if="live.ready" class="button main" @click="openLive">Scan with LiDAR</button>
           <button class="button" :class="{ main: !live.ready }" @click="photos.click()">Choose photos</button>
@@ -90,8 +90,8 @@ const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', 
 
     <section class="recent" aria-labelledby="examples">
       <div>
-        <h2 id="examples">Try it with real photos</h2>
-        <p class="small soft">Pick a set to load it here, then press Create model.</p>
+        <h2 id="examples">Try it with a real scan</h2>
+        <p class="small soft">Pick one to load it here, then press Create model.</p>
       </div>
       <ul class="cards wide">
         <li v-for="e in EXAMPLES" :key="e.id" class="card">

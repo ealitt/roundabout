@@ -240,9 +240,9 @@ export function weld(mesh, eps = 0) {
 
 /**
  * Close holes: each open rim up to `widest` around gets faces across it, as flat as the rim
- * allows. The new corners are the rim's own, so nothing that was measured moves.
+ * allows. A longer rim does too when it lies within `flat` of a plane, like a cut. The new corners are the rim's own, so nothing that was measured moves.
  */
-export function closeHoles(mesh, widest = Infinity) {
+export function closeHoles(mesh, widest = Infinity, flat = 0) {
   const { pos, idx } = mesh
   const n = pos.length / 3
   const net = new Map() // directed edge → how many more run this way than back
@@ -267,13 +267,15 @@ export function closeHoles(mesh, widest = Infinity) {
     if (out && !out.length) next.delete(v)
     return to
   }
+  const roundabout = (rim) => rim.reduce((sum, v, i) => sum + Math.hypot(...at(v).map((x, a) => x - pos[rim[(i + 1) % rim.length] * 3 + a])), 0)
+  /** How far a rim's corners lie from its plane, typically. */
+  const offPlane = (rim, w) => {
+    const high = rim.map((v) => at(v).reduce((sum, x, a) => sum + x * w[a], 0))
+    const mean = high.reduce((x, y) => x + y) / high.length
+    return Math.sqrt(high.reduce((sum, h) => sum + (h - mean) ** 2, 0) / high.length)
+  }
   const close = (rim) => {
     if (rim.length < 3) return
-    if (widest < Infinity) {
-      let around = 0
-      rim.forEach((v, i) => (around += Math.hypot(...at(v).map((x, a) => x - pos[rim[(i + 1) % rim.length] * 3 + a]))))
-      if (around > widest) return
-    }
     if (rim.length === 3) return T.push(...rim)
     // Newell's normal: the plane that fits the rim best.
     const m = [0, 0, 0]
@@ -283,14 +285,15 @@ export function closeHoles(mesh, widest = Infinity) {
     })
     const l = Math.hypot(...m) || 1
     const w = m.map((v) => v / l)
+    if (widest < Infinity && roundabout(rim) > widest && offPlane(rim, w) > flat) return
     const low = w.map(Math.abs).indexOf(Math.min(...w.map(Math.abs)))
     const u = [0, 1, 2].map((a) => (a === low ? 1 : 0) - w[low] * w[a])
     const v = [w[1] * u[2] - w[2] * u[1], w[2] * u[0] - w[0] * u[2], w[0] * u[1] - w[1] * u[0]]
-    const flat = rim.map((i) => {
+    const drawn = rim.map((i) => {
       const p = at(i)
       return new Vector2(p[0] * u[0] + p[1] * u[1] + p[2] * u[2], p[0] * v[0] + p[1] * v[1] + p[2] * v[2])
     })
-    const faces = ShapeUtils.triangulateShape(flat, [])
+    const faces = ShapeUtils.triangulateShape(drawn, [])
     if (faces.length === rim.length - 2) for (const [a, b, c] of faces) T.push(rim[a], rim[b], rim[c])
     // A rim that crosses itself when flattened: faces from its first corner always close it.
     else for (let i = 1; i + 1 < rim.length; i++) T.push(rim[0], rim[i], rim[i + 1])

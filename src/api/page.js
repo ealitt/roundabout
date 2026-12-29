@@ -36,9 +36,11 @@ const api = {
   }),
 
   device: async () => (await import('../engine/pipeline.js')).deviceReport(),
+  /** What the engine wrote down since the page was opened, for finding out why a build went wrong. */
+  log: async (last = 200) => (await import('../engine/pipeline.js')).engineLog().slice(-last),
   listScans: () => app.scans.map(describeScan),
-  /** Real photo sets that come with the app, with who to credit. */
-  listExamples: () => EXAMPLES.map((e) => ({ id: e.id, name: e.name, about: e.about, photos: e.files.length, megabytes: e.megabytes, realSize: e.size, credit: creditLine(e), source: e.credit.source })),
+  /** Real scans that come with the app (photos, a video, a LiDAR recording), with who to credit. */
+  listExamples: () => EXAMPLES.map((e) => ({ id: e.id, name: e.name, about: e.about, kind: e.kind, files: e.files.length, megabytes: e.megabytes, realSize: e.size, credit: creditLine(e), source: e.credit.source })),
   /** Starts loading an example as a new scan and returns at once. Follow it with status(). */
   addExample: (id) => {
     if (!EXAMPLES.some((e) => e.id === id)) throw new Error(`No example called ${id}. listExamples() has the ids.`)
@@ -130,6 +132,8 @@ const api = {
       closed: r.check?.closed ?? false,
       openEdges: r.check?.openEdges ?? null,
       tableRemoved: !!stats.isolated,
+      // Share of the surface that no photo confirmed, before anything was left out.
+      ...(stats.guessed != null && { unseenShare: Math.round(stats.guessed * 100) / 100 }),
       units: r.units,
       sizedBy: r.units !== 'mm' ? null : model.edits.byHand || !stats.lidar || stats.lidar === 'no match' ? 'person' : 'lidar',
       ...(stats.filled && { pointsFilledByLidar: stats.filled }),

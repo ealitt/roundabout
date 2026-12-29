@@ -83,7 +83,7 @@ work, and each step asks for three to six times more of it.
 
 | | Preview | Low | Medium | High | Extra high |
 |---|---|---|---|---|---|
-| Photos or frames placed | 60 | 80 | 100 | 150 | 250 |
+| Photos placed (a video: a third more frames) | 90 | 110 | 140 | 180 | 250 |
 | Depth maps made from them | 32 | 44 | 64 | 100 | 150 |
 | Video frame size, long side | 1280 | 1600 | 1920 | 3840 | as recorded |
 | Detail search, long side px | 1200 | 1600 | 2400 | 3200 | 4800 |
@@ -91,12 +91,16 @@ work, and each step asks for three to six times more of it.
 | Depth map, long side px | 400 | 560 | 800 | 1280 | 2000 |
 | Photos compared per depth map | 4 | 5 | 7 | 8 | 10 |
 | Triangles, about | 30,000 | 130,000 | 130,000 | 500,000 | 2,000,000 |
+| LiDAR alone: cells per side of the volume | 128 | 144 | 176 | 208 | 256 |
 | Color | on points | photo, low | photo, medium | photo, full | photo, full |
 
 Finding where each photo was taken is quick, and it fails when neighbors share too little.
 So every level places many photos and makes the slow depth maps for the ones that
 together see the most sides (`spreadViews`). With 32 photos at Preview, two real sets had
 only 21 and 18 placed. With 54 and 60, they had 54 and 59.
+
+At 60 photos, Preview placed only 50 of a skull's and told people that their photos were bad,
+when it had skipped some that would have joined them. Since matching got faster, it takes 90.
 
 These are first values. Tune them on real laptops (section 9), and change only the table.
 
@@ -118,6 +122,7 @@ photos ─ choose ─ features ─ matching ─ cameras ─ depth ─ points    
 
 What our own steps do, since WebSfM has no idea of "an object on a table":
 
+- **The outline** (`src/engine/halo.js`): depth matching glues a rim of background to an object's edge. Pixels just inside a jump in depth that have the color of what lies behind are dropped, before the points are made.
 - **Where to look** (`cameras.js`): the point nearest to all viewing directions is the object. A box around it limits all later work, which also makes it faster.
 - **The table** (`table.js`, `findTable`): the widest flat patch with every camera in front and almost nothing behind. It does not assume that photos are upright. The table can be under a tenth of the points, so it takes many tries, and a test holds it to the same answer every time.
 - **The object** (`isolateObject`): points above the table, grouped by touching cells. The cells are small, so specks of background near an outline stay apart. The largest group near the middle wins, with close parts of real size.
@@ -133,9 +138,58 @@ scale to millimeters, centre, stand on zero.
 private file system and are deleted after each build. A rebuild starts from the photos,
 so there is no half-finished state to restore.
 
+### Where the speed comes from
+
+Four fifths of a build was depth, and without a graphics card that ran on one core at a time.
+What changed, measured on four cores with no graphics card:
+
+| Step | Before | Now | How |
+|---|---|---|---|
+| Depth | 155 s | 18 s | Own Rust kernel (`wasm/kernels/src/depth.rs`): each window is prepared once, four pixels at a time with SIMD. One map per core, all cores |
+| Matching | 11 s | about 3 s | Own kernel (`matching.rs`): whole numbers in place of floats. The matches are identical |
+| A video's first look | 83 s | 31 s | Three readers at once |
+| Whole Preview of the hound | 163 s | 49 s | |
+
+On a graphics card, depth already ran there. Its shader now prepares each window once and
+skips pixels that never see the object (about 1.6 times faster on an emulated card). Keypoints
+run there too (`src/engine/sift/`), but only where a first photo shows that the card is faster
+than all cores together and finds at least 85% of the same points. Every kernel and shader has
+the old code to fall back to. **None of the graphics card work has run on a real card yet.**
+
+A faster kernel has to give the same model. On the hound, the middle shape error was 0.43% of
+its height before and after. `tests/unit/kernels.test.js` checks the kernels against a
+scene with known depth and against the plain rule, and `tests/browser/depth.html` and
+`sift.html` compare them with the engine's on any computer.
+
+### What was never seen
+
+A closed surface over a side that no photo saw is a balloon, and a large opening fills the
+empty space with millions of triangles. A first, coarse surface shows both. Then only the
+surface near the points is kept, small holes are closed, and what remains open becomes a wall
+of even thickness (`thicken` in `solid.js`), with a sentence in the report about it. The report's `unseenShare` says how much of the
+coarse surface had no point near it.
+
+### LiDAR
+
+What an iPhone allows (researched December 29, 2026):
+
+- **Safari has no way to LiDAR for web pages.** It has no WebXR on iPhone up to iOS 27, and every iPhone browser uses Safari's engine. WebKit has said it supports the idea of WebXR, with no date. Chrome on Android offers depth to web pages, so a live scan without an app could come there first.
+- Services that bridge the gap through an App Clip give positions, not depth.
+- So there are two ways in, and both end in the same code (`src/lidar/`):
+  1. **A recording** from a free app: 3d Scanner App ("All Data") or Stray Scanner. `recording.js` reads depth, confidence, camera positions and photos, and ignores the place.
+  2. **Live**, in the companion app in `ios/`. It shows this page and passes frames to `live.js`. The page merges them, draws the shape on the camera picture, and builds it at Finish.
+
+Depth pictures are merged into a volume of distances (`fuse.rs`): noise averages out, and what
+one picture got wrong is carved away by the others. The table, the object and the closing are
+the same steps as for photos. With `from: photos`, `alignCameras` lines the camera positions
+found from the photos up with the phone's own. That gives the size, and up, and lets LiDAR
+points fill the gaps (`fill.js`).
+
+LiDAR sees about 1 cm. Things smaller than a shoebox need the photos.
+
 ## 7. For agents
 
-`list_examples` and `create_example_scan` open the bundled photo sets (`src/examples.js`).
+`list_examples` and `create_example_scan` open the bundled scans (`src/examples.js`).
 
 The same actions three ways: buttons, `window.roundabout` (`src/api/page.js`), and the
 MCP server (`mcp/`), which serves `dist/` on 127.0.0.1 and drives the installed Chrome.
@@ -151,6 +205,8 @@ without the person's yes.
 | Geometry on a saved point cloud, for tuning | `node scripts/finish-offline.mjs <cloud.json> preview out.stl` | seconds |
 | The build | `npm run build` | seconds |
 | A whole scan through the MCP server | `node mcp/try.mjs <photos> preview <height mm> <folder>` | minutes |
+| Kernels and shaders on a real computer | `npm run dev`, then open `/tests/browser/depth.html` and `sift.html` | a minute |
+| The iPhone app compiles | GitHub Actions, on a change in `ios/` | minutes |
 | Screens | Screenshots at 390, 820, 1280, light and dark | a minute |
 
 ### Results so far (December 29, 2026)
@@ -160,16 +216,25 @@ server and the real app.
 
 | Input | Level | Time | Placed | Closed | Shape error, middle value | Shape error, 90% under |
 |---|---|---|---|---|---|---|
-| **Real:** stone hound, 65 phone photos | Preview | 2 min 43 s | 60 of 60 | yes | 0.4% of its height | 2.2% |
-| **Real:** stone hound, 65 phone photos | Low | 8 min 50 s | 60 of 60 | yes | 0.4% of its height | 2.3% |
-| **Real:** Buddha head, 67 photos | Preview | 2 min 22 s | 59 of 60 | yes | no reference | |
-| **Real:** Buddha head, 67 photos | Low | 7 min 10 s | 66 of 67 | yes | no reference | |
-| Computer-made rock, 48 photos | Preview | 4 min 12 s | 48 of 48 | yes | 0.22 mm | 0.9 mm |
-| Computer-made rock, 24 s video | Preview | 4 min 22 s | 54 of 54 | yes | 0.22 mm | 0.6 mm |
+| **Real:** stone hound, 65 phone photos | Preview | 49 s | 60 of 60 | yes | 0.43% of its height | 2.2% |
+| **Real:** stone hound, 65 phone photos | Low | 2 min 0 s | 60 of 60 | yes | 0.41% of its height | 2.3% |
+| **Real:** Buddha head, 67 photos | Preview | 41 s | 67 of 67 | yes | no reference | |
+| **Real:** clay pot, 80 phone photos | Preview | 1 min 10 s | 80 of 80 | yes | no reference | |
+| **Real:** clay pot, 80 phone photos | Medium | 8 min 36 s | 80 of 80 | yes | no reference | |
+| **Real:** skull, 72 photos | Preview | 43 s | 67 of 72 | yes, but its top is guessed | no reference | |
+| **Real:** skull, 72 photos | Low | 2 min 14 s | 70 of 72 | yes, but its top is guessed | no reference | |
+| **Real:** small drone, a video | Preview | 59 s | 95 of 95 | yes, thin arms come out rough | no reference | |
+| **Real:** chair, LiDAR alone | Preview | 4 s | no photos needed | yes | no reference | |
+| **Real:** chair, LiDAR alone | Medium | 15 s | no photos needed | yes | no reference | |
+| **Real:** chair, its 24 photos sized by LiDAR | Preview | 55 s | 24 of 24 | yes, rough where few photos looked | no reference | |
+| Computer-made rock, 48 photos | Preview | 1 min 34 s | 48 of 48 | yes | not measured again, 0.22 mm before | |
 
 - **The hound** was compared with the model its photographer made in PhotoScan from 121 full-size photos, without the plinth, after the best fit of position and scale. So this is an error in shape, not in size, and that model has errors of its own.
 - **The rock** is 93.8 × 81.8 × 95.8 mm and 338.2 cm³. Both models came out at 345 cm³, 2% too large, given only the height.
-- The real photos are the bundled examples, 1600 and 1920 px on the long side.
+- The real inputs are the bundled examples. The photos are 1600 and 1920 px on the long side.
+- Earlier on the same day, before the speed work, the hound took 2 min 43 s at Preview and 8 min 50 s at Low.
+- **The skull** shows what photos from the side alone do: none look down on it, and the crown is plain white. The face is sharp, and the crown is a guess with a bump on it.
+- Repeated runs differ by about a tenth of a percent in shape, and by 10 to 20 s when the computer does other work.
 - WebGPU was run once on an emulated card with ten small photos, to check that the path works.
 
 **What the real photos changed.** The first version passed on the rock and failed on real
@@ -178,16 +243,8 @@ placed at each level, depth kept only when two other photos agree, and a table s
 doesn't depend on luck when the table is a small part of the picture.
 
 **Don't turn the object over partway.** A museum set of a bronze axe was turned over halfway,
-with a patterned scale card beside it that stayed put. Preview happened to place it well. Low
-put the two halves in the wrong places, found no table, and then ran for minutes until the
-memory was gone. Now a coarse surface is made first: contradicting points give about two
-million triangles where an object gives 30,000, and the app stops there and says that the
-photos don't agree. Joining two sides of an object is a feature for later.
-
-**No real video yet.** Clearly licensed ones exist, and the build machine could not
-download from their sites. Best first: TIP3D version 1 on Zenodo (10.5281/zenodo.20037904,
-CC BY 4.0), 360° videos of small parts with a laser scan of each, so errors can be
-measured. Then uCO3D (CC BY 4.0), phone videos around everyday objects.
+with a patterned scale card beside it that stayed put. The halves end up in the wrong places.
+Joining two sides of an object is a feature for later.
 
 Checked by hand in the same browser: a file that isn't a photo, photos with nothing on
 them, stopping and starting again, deleting a scan, opening offline, a GitHub Pages style
@@ -197,28 +254,30 @@ address without the headers for threads, and writing all five file types.
 cloud browser with no graphics card, in 7 min 24 s, 60 of 60 placed, 21,060 triangles. That
 browser can't draw 3D, so the app now says so in place of an empty view.
 
-**Not tested yet:** a real video, a real graphics card, Windows, Safari, a phone, Medium
-and above, and whether a slicer likes the files. Nobody but its builder has used it.
+**Not tested yet:** a real graphics card, Windows, Safari, a phone, the companion app on an
+iPhone (it compiles, and its page was tested by playing back a real LiDAR scan), Stray Scanner
+files from a real phone (only files made to its description), High and above, and whether a
+slicer likes the files. Nobody but its builder has used it.
 
 ## 9. What is left, in order
 
 Each step ends with a check that a person or a session can run.
 
-1. **A real laptop, and a real video.** Three objects: one easy (rough stone or wood), one with thin parts, one plain. Two laptops: a Mac with Apple silicon, a Windows laptop with Intel graphics. Write down time, photos placed, and size error against calipers for each level. *Check:* a table in this file, and Medium under 10 minutes on both.
+1. **A real laptop.** Three objects: one easy (rough stone or wood), one with thin parts, one plain. Two laptops: a Mac with Apple silicon, a Windows laptop with Intel graphics. Write down time, photos placed, and size error against calipers for each level. *Check:* a table in this file, and Medium under 10 minutes on both.
 2. **Tune the five levels** from that table. *Check:* each level is visibly better than the one before, and Preview is the fastest by far.
 3. **HEIC photos in Chrome.** Safari opens them, Chrome does not. Today the app explains it. A decoder in WebAssembly would remove the most likely stumble for iPhone users. Choose a maintained one, check its license, load it only when a HEIC file arrives. *Check:* a folder straight from an iPhone works in Chrome on Windows.
 4. **Class trial.** Two students, no help, one object each. Note every pause. *Check:* both export a sized 3MF.
 5. **Video that wasn't filmed in order.** Two passes joined in one file already work through look-alike matching. Several separate videos do not. *Check:* two videos make one model.
 6. **A mask for difficult backgrounds.** For a turntable, where the background stands still, the background must be hidden from matching. WebSfM has the tools for it, but they need a model download. *Check:* a turntable video makes a whole object.
 7. **Hollows that no photo saw.** Today they are filled straight down. The table seen behind the object says where there must be air, so carve with it. *Check:* the test video's volume within 2%, and no pale patches along the test rock's base.
-8. **iPhone LiDAR.** A web page can't reach the sensor. Import a mesh or point cloud from a scanning app to set the size without calipers. *Check:* a scan with LiDAR lands within 2% of the measured size.
+8. **The companion app on an iPhone.** Install it from `ios/`, scan one large and one small object, and compare with a tape measure. *Check:* both within 2%, and the picture keeps up while walking.
 
 ## 10. Known limits
 
 - Shiny, clear and plain white objects fail in every photogrammetry tool. Matte spray or tape marks help.
 - A turntable with a still background fails today (step 6). Walk around the object instead.
-- An object turned over partway through the photos fails, with a message. Use the photos of one side.
-- Thin edges can keep a few bits of background color, as on the hound's ears and mouth at Low.
+- An object turned over partway through the photos fails. Use the photos of one side.
+- Thin edges can keep a few bits of background color, as on the clay pot's rim at Preview.
 - The size is only as good as the one length you measure. Longer is better.
 - Phones can take the photos and open the app, but have little memory. Preview and Low only.
 - On GitHub Pages the first visit reloads once, to switch threads on.

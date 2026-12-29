@@ -71,6 +71,12 @@ describe('finding the object', () => {
     ;[0, -s * 0.35 + 2, c * 0.35 - 1].forEach((v, i) => expect(f.center[i]).toBeCloseTo(v, 3))
   })
 
+  it('keeps the whole object when half of the photos are close-ups', () => {
+    const { cameras } = scene()
+    const near = cameras.map((c, i) => (i % 2 ? { ...c, center: c.center.map((v, a) => v + c.dir[a] * Math.hypot(...c.center) * 0.6) } : c))
+    expect(focusOf(near).radius).toBeGreaterThan(focusOf(cameras).radius * 0.95)
+  })
+
   it('keeps the object, drops the table and its neighbor, and adds a base', () => {
     const { cloud, cameras } = scene()
     const r = prepareObject({ cloud, cameras, focus: focusOf(cameras) })

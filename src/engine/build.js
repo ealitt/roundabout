@@ -131,7 +131,7 @@ export async function buildModel({ source, level, fromVideo, lidar = null, optio
         edits: { ...NO_EDITS(), mmPerUnit },
       },
       pages,
-      stats: { ...raw.stats, ...extra, ...ready.report, shell: solid.shell, seconds, triangles: check.triangles, closed: check.closed, openEdges: check.openEdges },
+      stats: { ...raw.stats, ...extra, ...ready.report, shell: solid.shell, guessed: surface.guessed, openRims: surface.open, seconds, triangles: check.triangles, closed: check.closed, openEdges: check.openEdges },
     }
   } catch (err) {
     const e = stopped ? new ScanError('cancelled') : toScanError(err)

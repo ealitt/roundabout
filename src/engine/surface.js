@@ -23,3 +23,17 @@ export const surfaceSettings = (level, near = 0) => ({
 export const COARSE = 6
 export const isTangled = (triangles) => triangles > 300_000
 export const NEAR = 3
+
+// WebSfM paints a corner of the surface this gray when no point is near it: there the
+// surface is only a guess. Under a small hollow that is fine. Over a whole missing side it
+// is a balloon, so past this share the guess is left out.
+export const GUESS = [180, 180, 180]
+const MOST_GUESSED = 0.35
+export function guessedShare({ nVerts, col }) {
+  if (!col || !nVerts) return 0
+  let n = 0
+  const k = col instanceof Float32Array ? 255 : 1
+  for (let i = 0; i < nVerts * 3; i += 3) if (GUESS.every((g, a) => Math.round(col[i + a] * k) === g)) n++
+  return n / nVerts
+}
+export const isBalloon = (mesh) => guessedShare(mesh) > MOST_GUESSED

@@ -5,6 +5,7 @@
 import { filterDepthMapChunked } from '../../core/dense/mvs.js'
 import { isOct, encodeOctNormals } from '../../core/dense/octNormals.js'
 import { FISHEYE_DENSE_MAX_DEG } from '../../core/products/undistort.js'
+import { trimHalo } from '../../../../src/engine/halo.js'
 import { costStats } from '../../core/dense/costStats.js'
 import { rgbFromChannel, rgbFromRgba, depthToPng } from './depthRasters.js'
 import { sharedArrays, transferList } from '../../core/bigArray.js'
@@ -94,6 +95,8 @@ export async function finishDepthMap(
   const rgb = rRef.channel
     ? rgbFromChannel(rRef.channel, out?.rgb)
     : rgbFromRgba(rRef.data, rRef.width, rRef.height, out?.rgb)
+  const halo = trimHalo(dm.depth, rgb, dm.width, dm.height)
+  emit('log', [`Depth maps: ${img.name} — ${halo} px of background taken off the outline`, 'debug', 'Dense'])
   await yieldNow()
   const displayBlob = await depthToPng(dm.depth, dm.width, dm.height)
   // F4: for film images the depth preview is in the canonical frame, not scan

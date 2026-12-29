@@ -1,18 +1,18 @@
 # Using Roundabout as an agent
 
-Roundabout turns photos or a video of **one small object** into a 3D model, on this
-computer, in a browser. The MCP server in `mcp/` drives the real app, so what you do
+Roundabout turns photos, a video or an iPhone LiDAR scan of **one object** into a 3D model,
+on this computer, in a browser. The MCP server in `mcp/` drives the real app, so what you do
 shows up in the person's own list of scans in that browser profile.
 
 ## The order that works
 
 1. `check_device`. If `gpu` is null or `software` is true, every level is slow. Stay at preview or low, and say so.
-2. `create_scan` with the photo folder or the video file. Read `plan`: under 20 usable photos means holes.
+2. `create_scan` with the photo folder, the video file or the LiDAR recording (folder or zip). Read `plan`: under 20 usable photos means holes. If it has `from`, see LiDAR below.
 3. `run_scan` at `preview`. Always first, even when the person asks for high.
 4. `get_status` with `waitSeconds: 45`, again and again, until `state` is `ready` or `problem`.
 5. `get_report`, then `view_model`. Look at the picture. A model can have good numbers and still be missing a side.
 6. Go higher only if `placedShare` is at least 0.9 **and** the picture is whole. Otherwise the fix is better photos, not a higher level.
-7. Ask the person for one measured length, then `set_size`. **Never guess a size.** Photos carry no scale.
+7. Ask the person for one measured length, then `set_size`. **Never guess a size.** Photos carry no scale. Skip this when `sizedBy` is `lidar`.
 8. `export_model`: `3mf` for printing, `obj` or `glb` for color.
 
 Tell the person the numbers from `get_report`: photos placed, closed or not, size, triangles, time.
@@ -21,13 +21,29 @@ Tell the person the numbers from `get_report`: photos placed, closed or not, siz
 
 | Level | Photos or frames, at most | Triangles, about | Use it to |
 |---|---|---|---|
-| preview | 60 | 30,000 | Check that the photos work |
-| low | 80 | 130,000 | Judge size and shape |
-| medium | 100 | 130,000, with sharper shape and color | Print and hand in |
-| high | 150 | 500,000 | Keep fine detail |
+| preview | 90 | 30,000 | Check that the photos work |
+| low | 110 | 130,000 | Judge size and shape |
+| medium | 140 | 130,000, with sharper shape and color | Print and hand in |
+| high | 180 | 500,000 | Keep fine detail |
 | extra | 250 | 2,000,000 | Get everything the photos hold |
 
-The source of truth is `src/engine/quality.js`.
+A video uses about a third more frames. The source of truth is `src/engine/quality.js`.
+
+## LiDAR scans
+
+`create_scan` opens what two free iPhone apps save: "All Data" from 3d Scanner App and a
+recording from Stray Scanner, as a folder or a zip file. `run_scan` then takes `from`:
+
+| `from` | What you get | Time |
+|---|---|---|
+| `lidar` (default) | Shape from depth alone, details of about 1 cm, plain surfaces work | Seconds |
+| `photos` | Fine detail from the photos in the same recording. LiDAR sets the real size and fills what the photos miss | As long as a photo scan |
+
+Use `lidar` for things larger than a shoebox, `photos` for smaller ones. If the report says
+the photos did not line up with LiDAR, the size is not set: ask for a measured length.
+
+A web page can't read an iPhone's LiDAR by itself. For a live scan the person needs the small
+companion app in `ios/`, which shows this same page. You can't start a live scan from here.
 
 ## Reading a problem
 
@@ -35,16 +51,18 @@ The source of truth is `src/engine/quality.js`.
 |---|---|---|
 | `placedShare` under 0.9 | Photos share too little of the view | Ask for more photos between the gaps |
 | `tableRemoved` false | No flat surface was found under the object | `crop_model` with `height: [0.05, 1]`, look, adjust |
+| Advice says "a thin wall" | A whole side was never seen | Photos or a walk around the missing side |
+| `unseenShare` over 0.35 | Much of the surface is guessed, often a side or a top with no detail | Look at the picture, then more photos of that part, or one level higher |
 | `closed` false | Open edges | Build again with `flatBase: true`, or let the slicer repair it |
 | Problem "There isn't enough detail to follow" | Shiny, clear or plain object | Matte spray, tape marks, a patterned mat, new photos |
 | Problem about memory | Too much for this device | One level lower, close other tabs |
 
 ## Examples
 
-`list_examples` shows the real photo sets that come with the app, and
-`create_example_scan` opens one. Use them to show how it works or to check a change.
-They are other people's photos under CC BY 4.0: pass the credit on with any file you
-export from them.
+`list_examples` shows the real scans that come with the app (photo sets, a video, a LiDAR
+recording), and `create_example_scan` opens one. Use them to show how it works or to check
+a change. They are other people's work under open licenses: pass the credit on with any
+file you export from them. Models made from `pot` keep its license, CC BY-SA 4.0.
 
 ## Good photos
 

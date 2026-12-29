@@ -39,9 +39,9 @@ export const problemFrom = (err) => {
 
 // ── What will be used ───────────────────────────────────────────────────────
 
-// Frames of a video are only compared with their neighbors, so twice as many cost little, and
+// Frames of a video are only compared with their neighbors, so a few more cost little, and
 // close neighbors are what keeps a quick or plain video in one piece.
-const VIDEO_SHARE = 2
+const VIDEO_SHARE = 1.3
 export const depthOnly = (scan) => scan?.kind === 'lidar' && scan.options.from !== 'photos'
 
 /** The frames or photos a build at this level uses, with the ones left out and why. */
@@ -49,7 +49,7 @@ export function planFor(scan, qualityId = scan.quality) {
   const level = getQuality(qualityId)
   const chosen = (key, auto) => scan.choices?.[key] ?? auto
   if (scan.kind === 'video') {
-    return pickFrames(scan.video.samples, level.frames * VIDEO_SHARE).map((p) => {
+    return pickFrames(scan.video.samples, Math.round(level.frames * VIDEO_SHARE)).map((p) => {
       const key = `s${p.index}`
       return { key, t: p.t, sharp: p.sharp, use: chosen(key, p.use), reason: p.use ? '' : 'Blurry' }
     })
@@ -163,12 +163,24 @@ export async function addFiles(list, { into = null } = {}) {
   }
 }
 
-/** Load one of the bundled photo sets and open it as a new scan. */
+async function withProgress(response, tell) {
+  const parts = []
+  let got = 0
+  for (const reader = response.body.getReader(); ; ) {
+    const { done, value } = await reader.read()
+    if (done) return new Blob(parts, { type: response.headers.get('content-type') ?? '' })
+    parts.push(value)
+    tell((got += value.length))
+  }
+}
+
+/** Load one of the bundled examples and open it as a new scan. */
 export async function addExample(id) {
   const example = getExample(id)
   if (!example) throw new Error(`No example called ${id}. Use one of: ${EXAMPLES.map((e) => e.id).join(', ')}`)
   if (app.reading) return null
-  const label = `Getting the photos of the ${example.name.toLowerCase()}`
+  const what = { photos: 'photos', video: 'video', lidar: 'LiDAR scan' }[example.kind]
+  const label = `Getting the ${what} of the ${example.name.toLowerCase()}`
   app.problem = null
   app.reading = { label, fraction: 0 }
   try {
@@ -181,9 +193,12 @@ export async function addExample(id) {
           const { name, i } = queue.shift()
           const r = await fetch(exampleUrl(id, name))
           if (!r.ok) throw new Error(`${name}: ${r.status}`)
-          const blob = await r.blob()
+          // One large file: count its bytes, or the bar would stand still.
+          const total = files.length === 1 ? Number(r.headers.get('content-length')) : 0
+          const blob = total ? await withProgress(r, (got) => (app.reading = { label, fraction: Math.min(1, got / total) })) : await r.blob()
           files[i] = new File([blob], name, { type: blob.type })
-          app.reading = { label, fraction: ++done / files.length }
+          done++
+          if (!total) app.reading = { label, fraction: done / files.length }
         }
       }),
     )

@@ -1,6 +1,9 @@
-// Real photo sets that come with the app, each under an open license. The files are in
+// Real scans that come with the app, each under an open license: photos, a video, and a LiDAR
+// recording. `kind` says which. The files are in
 // public/examples/<id>/ and load only when someone picks one. Credits: public/examples/CREDITS.md.
 const CC_BY = { license: 'CC BY 4.0', licenseUrl: 'https://creativecommons.org/licenses/by/4.0/' }
+const CC_BY_SA = { license: 'CC BY-SA 4.0', licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/' }
+const MIT = (source) => ({ license: 'MIT', licenseUrl: `${source}/blob/HEAD/LICENSE` })
 const numbered = (n) => Array.from({ length: n }, (_, i) => `${String(i + 1).padStart(3, '0')}.jpg`)
 
 export const EXAMPLES = [
@@ -34,6 +37,70 @@ export const EXAMPLES = [
       source: 'https://github.com/alicevision/dataset_buddha',
       ...CC_BY,
       changes: 'Photos made smaller and saved as JPEG',
+    },
+  },
+  {
+    id: 'pot',
+    name: 'Clay pot',
+    about: '81 photos of a small pot on a printed scale',
+    kind: 'photos',
+    files: numbered(81),
+    megabytes: 24,
+    size: null,
+    credit: {
+      title: 'dataset_flowerpot',
+      by: 'Natowi',
+      source: 'https://github.com/natowi/dataset_flowerpot',
+      ...CC_BY_SA,
+      changes: 'Photos made smaller',
+    },
+  },
+  {
+    id: 'skull',
+    name: 'Model skull',
+    about: '72 photos on a turntable. None look down, so the top is guessed',
+    kind: 'photos',
+    files: numbered(72),
+    megabytes: 10,
+    size: null,
+    credit: {
+      title: 'Photogrammetry Test Set: Skull - Turntable - Strong Lights - White Background - Dotted',
+      by: 'alansartlog',
+      source: 'https://github.com/AlansCodeLog/photogrammetry-test-sets',
+      ...CC_BY,
+      changes: 'Photos made smaller',
+    },
+  },
+  {
+    id: 'drone',
+    name: 'Red drone',
+    about: 'A 40 second phone video, two rounds. Thin arms, so a hard one',
+    kind: 'video',
+    files: ['drone.mp4'],
+    megabytes: 11,
+    size: null,
+    credit: {
+      title: 'Drone.mp4 in From-video-to-3D-object',
+      by: 'Y Patterns (YaadR)',
+      source: 'https://github.com/YaadR/From-video-to-3D-object',
+      ...MIT('https://github.com/YaadR/From-video-to-3D-object'),
+      changes: 'Saved again without its sound',
+    },
+  },
+  {
+    id: 'chair',
+    name: 'Garden chair',
+    about: 'An iPhone LiDAR scan from the front, 70 depth pictures and 24 photos',
+    kind: 'lidar',
+    files: ['chair.zip'],
+    megabytes: 14,
+    size: 'The size comes from LiDAR.',
+    credit: {
+      title: 'chair_scan in 3dScannerApp_samples',
+      by: 'Laan Labs',
+      source: 'https://github.com/laanlabs/3dScannerApp_samples',
+      ...MIT('https://github.com/laanlabs/3dScannerApp_samples'),
+      changes: 'Photos made smaller, and the place it was scanned at removed',
     },
   },
 ]

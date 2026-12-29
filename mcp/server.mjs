@@ -99,8 +99,8 @@ tool(
     return { scan: s.scan, files: files.length, plan, note: plan.enough ? 'Run a preview next.' : 'Under 20 usable photos: expect holes. Ask for more photos if you can.' }
   },
 )
-tool('list_examples', 'Real photo sets that come with the app, for trying it out or checking a change. Each has a credit that must stay with anything made from it.', {}, READ, () => call('listExamples'))
-tool('create_example_scan', 'Start a scan from a bundled example instead of the person\'s own photos. Ids come from list_examples.', { example: z.string() }, WRITE, async ({ example }) => {
+tool('list_examples', 'Real scans that come with the app (photo sets, a video, an iPhone LiDAR recording), for trying it out or checking a change. Each has a credit that must stay with anything made from it.', {}, READ, () => call('listExamples'))
+tool('create_example_scan', 'Start a scan from a bundled example instead of the person\'s own files. Ids come from list_examples.', { example: z.string() }, WRITE, async ({ example }) => {
   await call('addExample', example)
   const s = await settle(240, ['reading'])
   if (s.problem) throw new Error(`${s.problem.title}. ${s.problem.whatToDo}`)
