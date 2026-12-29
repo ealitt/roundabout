@@ -1,0 +1,98 @@
+<script setup>
+import { computed, ref } from 'vue'
+import OrbitRing from './OrbitRing.vue'
+import QualityPicker from './QualityPicker.vue'
+import { addFiles, app, build, openBuild, plan, setOption, setQuality, thumbUrl, toggleItem, tooFew, usedCount } from '../store/app.js'
+
+const quality = computed({ get: () => app.scan.quality, set: setQuality })
+const isVideo = computed(() => app.scan.kind === 'video')
+const left = computed(() => plan.value.filter((p) => !p.use && !p.spare).length)
+const spare = computed(() => plan.value.filter((p) => p.spare).length)
+const more = ref(null)
+const last = computed(() => app.scan.builds[app.scan.builds.length - 1])
+const word = computed(() => (isVideo.value ? 'frames' : 'photos'))
+const add = (e) => {
+  if (e.target.files.length) addFiles(e.target.files, { into: app.scan })
+  e.target.value = ''
+}
+const describe = (p, i) => `${isVideo.value ? 'Frame' : 'Photo'} ${i + 1}${p.use ? '' : `, left out${p.reason ? `: ${p.reason}` : ''}`}`
+</script>
+
+<template>
+  <div class="panes">
+    <section class="shots" aria-labelledby="shots">
+      <div class="row spread head">
+        <div>
+          <h2 id="shots">{{ usedCount }} {{ word }} will be used</h2>
+          <p class="small soft">
+            <template v-if="left">{{ left }} left out. </template><template v-if="spare">{{ spare }} more wait for a higher quality. </template>Select a {{ isVideo ? 'frame' : 'photo' }} to leave it out or bring it back.
+          </p>
+        </div>
+        <template v-if="!isVideo">
+          <button class="button" @click="more.click()">Add photos</button>
+          <input ref="more" class="sr" type="file" accept="image/*" multiple tabindex="-1" aria-label="Add photos" @change="add" />
+        </template>
+      </div>
+      <p v-if="app.reading" role="status" class="note">{{ app.reading.label }}: {{ Math.round(app.reading.fraction * 100) }}%</p>
+      <ul class="grid">
+        <li v-for="(p, i) in plan" :key="p.key">
+          <button class="shot" :class="{ out: !p.use }" :aria-pressed="p.use" :aria-label="describe(p, i)" :disabled="p.spare" @click="toggleItem(p.key)">
+            <img :src="thumbUrl(p)" alt="" loading="lazy" decoding="async" />
+            <span v-if="!p.use && !p.spare" class="why small">{{ p.reason || 'Left out' }}</span>
+          </button>
+        </li>
+      </ul>
+    </section>
+
+    <aside class="side stack loose" aria-label="Build settings">
+      <OrbitRing :items="plan" :label="`${usedCount} ${word} around the object`" class="ring">
+        <strong class="count num">{{ usedCount }}</strong><span class="small soft">{{ word }}</span>
+      </OrbitRing>
+      <QualityPicker v-model="quality" />
+      <p v-if="tooFew" class="note small"><strong>Only {{ usedCount }} {{ word }}.</strong> Fewer than 20 often leaves holes. You can still try a Preview.</p>
+      <button class="button main big" :disabled="usedCount < 3 || !!app.reading" @click="build">Create model</button>
+      <button v-if="last" class="button" @click="openBuild(last.id)">Back to the last model</button>
+      <details>
+        <summary>Advanced</summary>
+        <div class="stack tight">
+          <label class="check"><input type="checkbox" :checked="app.scan.options.removeTable" @change="setOption('removeTable', $event.target.checked)" /><span>Remove the table<small class="soft">Keeps only the object in the middle</small></span></label>
+          <label class="check"><input type="checkbox" :checked="app.scan.options.flatBase" :disabled="!app.scan.options.removeTable" @change="setOption('flatBase', $event.target.checked)" /><span>Flat, closed base<small class="soft">Ready to stand on a print bed</small></span></label>
+        </div>
+      </details>
+    </aside>
+  </div>
+</template>
+
+<style scoped>
+.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; }
+.shots { padding: var(--s5); overflow: auto; display: grid; gap: var(--s4); align-content: start; }
+.head { flex-wrap: nowrap; align-items: start; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: var(--s2); }
+.shot { all: unset; box-sizing: border-box; cursor: pointer; position: relative; display: block; width: 100%; border-radius: var(--r1); overflow: hidden; background: var(--well); }
+.shot:focus-visible { outline: 3px solid var(--mat); outline-offset: 2px; }
+.shot img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.shot.out img { opacity: 0.28; filter: grayscale(1); }
+.shot:disabled { cursor: default; }
+.why { position: absolute; inset: auto 0 0; padding: 2px var(--s2); background: color-mix(in srgb, var(--panel) 88%, transparent); font-weight: 600; font-size: 0.75rem; }
+.side { padding: var(--s5); border-left: 1px solid var(--line); background: var(--panel); overflow: auto; }
+.ring { align-self: center; max-width: 168px; flex: none; }
+.count { font-size: 2rem; letter-spacing: -0.02em; }
+details { border-top: 1px solid var(--line); }
+summary { min-height: var(--target); display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+summary::after { content: '+'; margin-left: auto; font-size: 1.25rem; color: var(--soft); }
+details[open] summary::after { content: '\2212'; }
+.check { display: flex; gap: var(--s3); align-items: start; min-height: var(--target); padding: var(--s1) 0; cursor: pointer; }
+.check input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--mat); flex: none; }
+.check small { display: block; font-size: 0.875rem; }
+@media (max-width: 899px) {
+  .panes { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .side { order: -1; border-left: 0; border-bottom: 1px solid var(--line); }
+  .shots { overflow: visible; padding: var(--s4); }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+}
+@media (min-width: 560px) and (max-width: 899px) {
+  .side { display: grid; grid-template-columns: 168px 1fr; column-gap: var(--s5); }
+  .side > :not(.ring) { grid-column: 2; }
+  .ring { grid-row: 1 / span 4; align-self: start; }
+}
+</style>

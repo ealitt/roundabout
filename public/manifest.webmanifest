@@ -1,0 +1,11 @@
+{
+  "name": "Roundabout",
+  "short_name": "Roundabout",
+  "description": "Turn photos of a small object into a 3D model",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e9edec",
+  "theme_color": "#0b6b57",
+  "icons": [{ "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

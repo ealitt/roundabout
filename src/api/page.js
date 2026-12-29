@@ -1,0 +1,165 @@
+// window.roundabout: the app's actions for agents and scripts. The MCP server drives the
+// app through this and nothing else. Every call returns plain JSON; wrong input throws a
+// message that says what to do instead.
+import { APP } from '../config.js'
+import { FEW_PHOTOS, QUALITY_LEVELS } from '../engine/quality.js'
+import * as store from '../store/app.js'
+import { exportModel, FORMATS } from '../export/index.js'
+
+const { app } = store
+const needScan = () => {
+  if (!app.scan) throw new Error('No scan is open. Call openScan(id) first; listScans() has the ids.')
+}
+const needModel = () => {
+  needScan()
+  if (!store.current.value) throw new Error('This scan has no model yet. Call build() first.')
+}
+
+const describeScan = (s) => ({
+  id: s.id,
+  name: s.name,
+  kind: s.kind,
+  createdAt: new Date(s.createdAt).toISOString(),
+  quality: s.quality,
+  models: s.builds.map((b) => ({ id: b.id, quality: b.quality, seconds: b.stats.seconds, placed: b.stats.placed, photos: b.stats.photos })),
+})
+
+const api = {
+  version: APP.version,
+
+  help: () => ({
+    order: ['listScans or add media', 'plan', 'build at preview', 'report', 'build higher only if report.advice says so', 'setSize', 'crop or turn if needed', 'exportFile'],
+    qualities: QUALITY_LEVELS.map((q) => ({ id: q.id, summary: q.summary, frames: q.frames, triangles: q.triangles })),
+    formats: FORMATS.map(({ id, use }) => ({ id, use })),
+  }),
+
+  device: async () => (await import('../engine/pipeline.js')).deviceReport(),
+  listScans: () => app.scans.map(describeScan),
+  openScan: async (id) => {
+    await store.openScan(id)
+    return describeScan(app.scan)
+  },
+  deleteScan: async (id) => {
+    await store.removeScan(id)
+    return { deleted: id }
+  },
+
+  /** What a build would use at a quality, before spending time on it. */
+  plan: (quality) => {
+    needScan()
+    const p = store.planFor(app.scan, quality ?? app.scan.quality)
+    const used = p.filter((x) => x.use).length
+    return {
+      quality: quality ?? app.scan.quality,
+      used,
+      blurry: p.filter((x) => x.reason === 'Blurry').length,
+      total: p.length,
+      enough: used >= FEW_PHOTOS,
+      items: p.map(({ key, name, t, use, reason }) => ({ key, name, seconds: t, use, reason })),
+    }
+  },
+  setUse: (key, use) => {
+    needScan()
+    if (store.plan.value.find((x) => x.key === key)?.use !== use) store.toggleItem(key)
+    return api.plan()
+  },
+
+  /** Starts a build and returns at once. Follow it with status(). */
+  build: ({ quality, removeTable, flatBase } = {}) => {
+    needScan()
+    if (app.screen === 'building') throw new Error('A build is already running. Wait for status().state to change, or call cancel().')
+    if (quality !== undefined) store.setQuality(quality)
+    if (removeTable !== undefined) store.setOption('removeTable', removeTable)
+    if (flatBase !== undefined) store.setOption('flatBase', flatBase)
+    if (store.usedCount.value < 3) throw new Error('At least 3 photos are needed, and 30 or more work best.')
+    store.build()
+    return api.status()
+  },
+  cancel: async () => {
+    await store.stopBuild()
+    return api.status()
+  },
+  status: () => ({
+    state: app.reading ? 'reading' : app.screen === 'building' ? 'building' : app.problem ? 'problem' : app.screen === 'result' ? 'ready' : 'idle',
+    stage: app.progress?.stage ?? null,
+    percent: Math.floor(100 * (app.progress?.fraction ?? app.reading?.fraction ?? 0)),
+    scan: app.scan?.id ?? null,
+    model: app.buildId,
+    problem: app.problem ? { title: app.problem.title, whatToDo: app.problem.body, detail: app.problem.detail ?? '' } : null,
+  }),
+
+  /** The numbers that say whether a model is good enough, and what to do next. */
+  report: () => {
+    needModel()
+    const { model, stats } = store.current.value
+    const r = store.result.value
+    const share = stats.placed / stats.photos
+    const advice = []
+    if (share < 0.9) advice.push(`Only ${stats.placed} of ${stats.photos} photos were placed. Take photos with more overlap before trying a higher quality.`)
+    if (app.scan.options.removeTable && !stats.isolated) advice.push('The table was not removed. Crop the model from the bottom.')
+    if (!r.check?.closed) advice.push('The surface is not closed. Build again with flatBase, or repair it in the slicer.')
+    if (r.units !== 'mm') advice.push('No real size is set. Ask the person for one measured length, then call setSize. Do not guess it.')
+    if (!advice.length) advice.push('Ready to export.')
+    return {
+      quality: model.quality,
+      seconds: stats.seconds,
+      photosPlaced: stats.placed,
+      photosUsed: stats.photos,
+      placedShare: Math.round(share * 100) / 100,
+      points: stats.points,
+      triangles: r.check?.triangles ?? 0,
+      closed: r.check?.closed ?? false,
+      openEdges: r.check?.openEdges ?? null,
+      tableRemoved: !!stats.isolated,
+      units: r.units,
+      size: r.check?.size.map((v) => Math.round(v * 1000) / 1000) ?? null,
+      volume: r.check ? Math.round(r.check.volume * 1000) / 1000 : null,
+      advice,
+    }
+  },
+
+  /** side: 'width' | 'depth' | 'height' | 'longest', and its real length in mm. */
+  setSize: ({ side = 'longest', mm }) => {
+    needModel()
+    const size = store.result.value.check.size
+    const i = { width: 0, depth: 1, height: 2, longest: size.indexOf(Math.max(...size)) }[side]
+    if (i === undefined) throw new Error('side must be width, depth, height or longest')
+    if (!(mm > 0) || mm > 100_000) throw new Error('mm must be the measured length in millimetres, above 0')
+    store.sizeModel(size[i] / (store.current.value.model.edits.mmPerUnit ?? 1), mm)
+    return api.report()
+  },
+  /** Cut by share of each side: { width: [0, 1], depth: [0, 1], height: [0.1, 1] }. */
+  crop: (box) => {
+    needModel()
+    if (!box) store.cropModel(null)
+    else {
+      const b = store.bounds.value
+      const sides = ['width', 'depth', 'height'].map((k) => box[k] ?? [0, 1])
+      if (sides.some(([lo, hi]) => !(lo >= 0 && hi <= 1 && hi - lo > 0.01))) throw new Error('Each side is [from, to] between 0 and 1, from below to')
+      store.cropModel({ min: sides.map(([lo], a) => b.min[a] + lo * b.size[a]), max: sides.map(([, hi], a) => b.min[a] + hi * b.size[a]) })
+    }
+    return api.report()
+  },
+  turn: (axis) => {
+    needModel()
+    if (!'xyz'.includes(axis) || axis.length !== 1) throw new Error('axis must be x, y or z')
+    store.turnModel(axis)
+    return api.report()
+  },
+
+  /** The file as base64. Print formats need a real size unless allowNoSize is true. */
+  exportFile: async (format, { allowNoSize = false } = {}) => {
+    needModel()
+    if (['3mf', 'stl'].includes(format) && store.result.value.units !== 'mm' && !allowNoSize) {
+      throw new Error('No real size is set, so a print would come out wrong. Call setSize with a measured length first.')
+    }
+    const { bytes, ...info } = await exportModel(store.current.value, format, app.scan.name)
+    let text = ''
+    for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768))
+    return { ...info, byteLength: bytes.length, base64: btoa(text) }
+  },
+}
+
+export function installPageApi() {
+  window.roundabout = Object.freeze(api)
+}
