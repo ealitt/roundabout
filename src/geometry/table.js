@@ -37,7 +37,7 @@ export function sampleNear(pos, count, center, radius, max = 60_000) {
  * orientation. Points and cameras relative to the focus.
  * → { normal (towards the cameras), offset, noise, share } or null
  */
-export function findTable(points, cameraCenters, radius, { rounds = 700, random = seeded(7) } = {}) {
+export function findTable(points, cameraCenters, radius, { rounds = 15_000, random = seeded(7) } = {}) {
   const n = points.length / 3
   if (n < 200) return null
   const at = (i) => [points[i * 3], points[i * 3 + 1], points[i * 3 + 2]]
@@ -55,6 +55,9 @@ export function findTable(points, cameraCenters, radius, { rounds = 700, random 
     }
     return { on: on / seen, behind: behind / seen }
   }
+  // Around a large object the table can be under a tenth of the points, so few triples lie
+  // on it: many tries, each dropped at the first test it fails.
+  const quickStep = Math.max(1, Math.floor(n / 250))
   let best = null
   for (let r = 0; r < rounds; r++) {
     const a = at(Math.floor(random() * n))
@@ -72,6 +75,7 @@ export function findTable(points, cameraCenters, radius, { rounds = 700, random 
       offset = -offset
     }
     if (Math.max(front, 1 - front) < 0.95) continue
+    if (measure(normal, offset, quickStep, tolerance).behind > 0.2) continue
     const m = measure(normal, offset, testStep, tolerance)
     if (m.behind > 0.12) continue
     const score = m.on - 1.5 * m.behind

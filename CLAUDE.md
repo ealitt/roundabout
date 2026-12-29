@@ -1,7 +1,7 @@
 # Roundabout
 
 A browser app that turns photos of a small object into a printable 3D model. For a
-Dartmouth fabrication class: students on Mac and Windows, no install, no jargon.
+digital fabrication class: students on Mac and Windows, no install, no jargon.
 
 Read `docs/BUILD_GUIDE.md` before a change that is more than a fix. To *use* the app as
 an agent, read `AGENTS.md`.

@@ -19,13 +19,13 @@ Tell the person the numbers from `get_report`: photos placed, closed or not, siz
 
 ## Quality levels
 
-| Level | Photos or frames | Triangles, about | Use it to |
+| Level | Photos or frames, at most | Triangles, about | Use it to |
 |---|---|---|---|
-| preview | 32 | 30,000 | Check that the photos work |
-| low | 44 | 130,000 | Judge size and shape |
-| medium | 64 | 130,000, with sharper shape and color | Print and hand in |
-| high | 100 | 500,000 | Keep fine detail |
-| extra | 150 | 2,000,000 | Get everything the photos hold |
+| preview | 60 | 30,000 | Check that the photos work |
+| low | 80 | 130,000 | Judge size and shape |
+| medium | 100 | 130,000, with sharper shape and color | Print and hand in |
+| high | 150 | 500,000 | Keep fine detail |
+| extra | 250 | 2,000,000 | Get everything the photos hold |
 
 The source of truth is `src/engine/quality.js`.
 
@@ -38,6 +38,13 @@ The source of truth is `src/engine/quality.js`.
 | `closed` false | Open edges | Build again with `flatBase: true`, or let the slicer repair it |
 | Problem "There isn't enough detail to follow" | Shiny, clear or plain object | Matte spray, tape marks, a patterned mat, new photos |
 | Problem about memory | Too much for this device | One level lower, close other tabs |
+
+## Examples
+
+`list_examples` shows the real photo sets that come with the app, and
+`create_example_scan` opens one. Use them to show how it works or to check a change.
+They are other people's photos under CC BY 4.0: pass the credit on with any file you
+export from them.
 
 ## Good photos
 

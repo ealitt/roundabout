@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import OrbitRing from './OrbitRing.vue'
+import PhotoCredit from './PhotoCredit.vue'
+import { getExample } from '../examples.js'
 import QualityPicker from './QualityPicker.vue'
 import { graphicsCard } from '../engine/device.js'
 import { addFiles, app, build, openBuild, plan, setOption, setQuality, thumbUrl, toggleItem, tooFew, usedCount } from '../store/app.js'
@@ -22,6 +24,7 @@ onMounted(async () => {
   slow.value = !card || card.software
 })
 const describe = (p, i) => `${isVideo.value ? 'Frame' : 'Photo'} ${i + 1}${p.use ? '' : `, left out${p.reason ? `: ${p.reason}` : ''}`}`
+const example = computed(() => getExample(app.scan?.example))
 </script>
 
 <template>
@@ -40,6 +43,7 @@ const describe = (p, i) => `${isVideo.value ? 'Frame' : 'Photo'} ${i + 1}${p.use
         </template>
       </div>
       <p v-if="app.reading" role="status" class="note">{{ app.reading.label }}: {{ Math.round(app.reading.fraction * 100) }}%</p>
+      <PhotoCredit v-if="example" :example="example" />
       <ul class="grid">
         <li v-for="(p, i) in plan" :key="p.key">
           <button class="shot" :class="{ out: !p.use }" :aria-pressed="p.use" :aria-label="describe(p, i)" :disabled="p.spare" @click="toggleItem(p.key)">

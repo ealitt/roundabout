@@ -57,7 +57,7 @@ export function prepareObject({ cloud, cameras, focus, removeTable = true, flatB
     const rim = Math.max(floor * 4, reach * 0.06)
     const facing = (i) => up[0] * nrm[i * 3] + up[1] * nrm[i * 3 + 1] + up[2] * nrm[i * 3 + 2]
     const isRim = (i) => p[i * 3 + 2] < rim && facing(i) > 0.7
-    const find = (skip) => isolateObject(p, count, { floor, reach: reach * 0.95, cell: Math.max(gap * 3, reach / 90), skip })
+    const find = (skip) => isolateObject(p, count, { floor, reach: reach * 0.95, cell: Math.max(gap * 2, reach / 130), skip })
     keep = find(isRim)
     // Something as flat as a coin is all rim: then height alone decides.
     if (!keep || topOf(p, keep) < rim * 1.5) keep = find() ?? keep

@@ -9,6 +9,11 @@ Mac, Windows and Chromebook, and nothing is uploaded.
 2. **Set up**: pick one of five levels, from Preview to Extra high, and press Create model.
 3. **Model**: the table is gone and the base is flat. Set the size from one measurement, crop, and export 3MF, STL, OBJ, GLB or USDZ.
 
+**Open it: https://ealitt.github.io/roundabout/**
+
+It comes with two real photo sets to try: a Bronze Age axe and a Buddha head. Who took them, and
+under which license: [CREDITS.md](public/examples/CREDITS.md).
+
 ## Run it
 
 ```sh
@@ -23,7 +28,7 @@ Use a current Chrome or Edge. Safari 26 and Firefox work where WebGPU is on; wit
 `npm run build` writes a static site to `dist/` (about 7 MB).
 
 - **Cloudflare Pages** (best): build command `npm run build`, output `dist`. `public/_headers` turns on threads, which makes builds faster.
-- **GitHub Pages**: works too. It can't send those headers, so the app's service worker adds them and reloads itself once on the first visit.
+- **GitHub Pages**: where it runs now. `.github/workflows/pages.yml` tests, builds and publishes every push to `main`. It can't send those headers, so the app's service worker adds them and reloads itself once on the first visit.
 
 After the first visit it also opens offline, and it can be installed as an app.
 

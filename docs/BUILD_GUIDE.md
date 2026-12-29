@@ -5,7 +5,7 @@ research, the plan, the reasons, and what is left. `CLAUDE.md` has the daily rul
 
 ## 1. What this is for
 
-Eammon teaches digital fabrication. His class scans small objects and prints them.
+It is for a digital fabrication class that scans small objects and prints them.
 PhotoCatch makes that easy, but only on a Mac. The Windows tools are too technical to
 teach. So: one web page, the same on Mac and Windows, that a student understands without
 a lesson.
@@ -83,7 +83,8 @@ work, and each step asks for three to six times more of it.
 
 | | Preview | Low | Medium | High | Extra high |
 |---|---|---|---|---|---|
-| Photos or frames | 32 | 44 | 64 | 100 | 150 |
+| Photos or frames placed | 60 | 80 | 100 | 150 | 250 |
+| Depth maps made from them | 32 | 44 | 64 | 100 | 150 |
 | Video frame size, long side | 1280 | 1600 | 1920 | 3840 | as recorded |
 | Detail search, long side px | 1200 | 1600 | 2400 | 3200 | 4800 |
 | Points per photo | 3,500 | 5,000 | 8,000 | 12,000 | 20,000 |
@@ -92,8 +93,12 @@ work, and each step asks for three to six times more of it.
 | Triangles, about | 30,000 | 130,000 | 130,000 | 500,000 | 2,000,000 |
 | Color | on points | photo, low | photo, medium | photo, full | photo, full |
 
-These are first values, set by reasoning and one test object. Tune them with real photos
-on real laptops (section 9), and change only the table.
+Finding where each photo was taken is quick, and it fails when neighbors share too little.
+So every level places many photos and makes the slow depth maps for the ones that
+together see the most sides (`spreadViews`). With 32 photos at Preview, two real sets had
+only 21 and 18 placed. With 54 and 60, they had 54 and 59.
+
+These are first values. Tune them on real laptops (section 9), and change only the table.
 
 ## 6. How a build works
 
@@ -114,8 +119,8 @@ photos ─ choose ─ features ─ matching ─ cameras ─ depth ─ points    
 What our own steps do, since WebSfM has no idea of "an object on a table":
 
 - **Where to look** (`cameras.js`): the point nearest to all viewing directions is the object. A box around it limits all later work, which also makes it faster.
-- **The table** (`table.js`, `findTable`): the widest flat patch with every camera in front and almost nothing behind. It does not assume that photos are upright.
-- **The object** (`isolateObject`): points above the table, grouped by touching cells. The largest group near the middle wins, with close parts of real size.
+- **The table** (`table.js`, `findTable`): the widest flat patch with every camera in front and almost nothing behind. It does not assume that photos are upright. The table can be under a tenth of the points, so it takes many tries, and a test holds it to the same answer every time.
+- **The object** (`isolateObject`): points above the table, grouped by touching cells. The cells are small, so specks of background near an outline stay apart. The largest group near the middle wins, with close parts of real size.
 - **Scraps of table** (`lowStrays`): near the contact line, photos mix object and table into thin flaps. In the lowest third, small areas that have the table's color, or too few points, are dropped. An object the color of its table loses nothing.
 - **The underside** (`footprint`): no photo sees it. The lowest slice of the object, filled in, becomes a patch of points facing down.
 - **Flat and closed** (`solid.js`): the surface is cut at the table and the cut is filled. Every cut in the app closes this way, so a cropped model still prints.
@@ -130,9 +135,11 @@ so there is no half-finished state to restore.
 
 ## 7. For agents
 
+`list_examples` and `create_example_scan` open the bundled photo sets (`src/examples.js`).
+
 The same actions three ways: buttons, `window.roundabout` (`src/api/page.js`), and the
 MCP server (`mcp/`), which serves `dist/` on 127.0.0.1 and drives the installed Chrome.
-17 tools. `AGENTS.md` is written for the agent that uses them, and `get_guide` returns it.
+19 tools. `AGENTS.md` is written for the agent that uses them, and `get_guide` returns it.
 Two things are refused on purpose: a print file without a real size, and deleting
 without the person's yes.
 
@@ -196,10 +203,9 @@ Each step ends with a check that a person or a session can run.
 - A hollow under an overhang that no photo saw is filled down to the table (step 7).
 - The lowest few millimeters can pick up the table's color, in point colors and in the photo texture. On the test rock it shows as pale patches along the base (step 7).
 
-## 11. Decisions that belong to Eammon
+## 11. Decisions that belong to the owner
 
 - The name. "Roundabout" is a working name. It lives in `src/config.js`, `index.html`, `public/manifest.webmanifest`, `package.json`, `mcp/` and a few storage keys.
-- Where it is hosted, and whether the repository becomes public. Free GitHub Pages needs a public one. Cloudflare Pages works from a private one.
 - A license for his own part (`NOTICE.md`).
 
 ## Sources

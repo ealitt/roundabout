@@ -1,5 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import PhotoCredit from './PhotoCredit.vue'
+import { getExample } from '../examples.js'
 import SpanSlider from './SpanSlider.vue'
 import { SceneView, matCell } from './sceneView.js'
 import { app, bounds, cropModel, current, edits, openBuild, resetEdits, result, sizeModel, turnModel } from '../store/app.js'
@@ -131,6 +133,7 @@ const keys = (e) => {
 }
 const again = () => (app.screen = 'setup')
 const reset = reactive({ sure: false })
+const example = computed(() => getExample(app.scan?.example))
 </script>
 
 <template>
@@ -214,6 +217,7 @@ const reset = reactive({ sure: false })
           <div><dt>Triangles</dt><dd>{{ stats.triangles.toLocaleString() }}</dd></div>
           <div><dt>Time</dt><dd>{{ stats.seconds >= 60 ? `${Math.floor(stats.seconds / 60)} min ${stats.seconds % 60} s` : `${stats.seconds} s` }}</dd></div>
         </dl>
+        <PhotoCredit v-if="example" :example="example">{{ example.size }} Keep this credit if you share the model.</PhotoCredit>
         <button class="button" @click="again">Build at another quality</button>
         <label v-if="app.scan.builds.length > 1" class="stack tight"><span class="small">Models of this scan</span>
           <select class="field" :value="app.buildId" @change="openBuild($event.target.value)">

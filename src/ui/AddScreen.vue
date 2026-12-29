@@ -1,6 +1,8 @@
 <script setup>
 import { ref } from 'vue'
-import { addFiles, app, openScan, removeScan, thumbUrl } from '../store/app.js'
+import { addExample, addFiles, app, openScan, removeScan, thumbUrl } from '../store/app.js'
+import { EXAMPLES, exampleUrl } from '../examples.js'
+import PhotoCredit from './PhotoCredit.vue'
 
 const over = ref(false)
 const photos = ref(null)
@@ -81,6 +83,23 @@ const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', 
       </ul>
     </section>
 
+    <section class="recent" aria-labelledby="examples">
+      <div>
+        <h2 id="examples">Try it with real photos</h2>
+        <p class="small soft">Pick a set to load it here, then press Create model.</p>
+      </div>
+      <ul class="cards wide">
+        <li v-for="e in EXAMPLES" :key="e.id" class="card">
+          <button class="open" :disabled="!!app.reading" @click="addExample(e.id)">
+            <img :src="exampleUrl(e.id, 'cover.jpg')" alt="" loading="lazy" />
+            <span class="name">{{ e.name }}</span>
+            <span class="small soft">{{ e.about }}, {{ e.megabytes }} MB</span>
+          </button>
+          <PhotoCredit :example="e" class="credit" />
+        </li>
+      </ul>
+    </section>
+
     <section class="tips" aria-labelledby="tips">
       <h2 id="tips">Photos that work</h2>
       <ol>
@@ -127,6 +146,9 @@ progress { width: min(100%, 320px); height: 8px; accent-color: var(--mat); }
 .open img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--well); margin-bottom: var(--s2); }
 .open span { padding-inline: var(--s3); }
 .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cards.wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.credit { padding: var(--s1) var(--s3) var(--s3); }
+.open:disabled { opacity: 0.45; cursor: not-allowed; }
 .sure { padding: var(--s1); }
 .tips ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s5); }
 .tips li { display: grid; gap: var(--s1); }

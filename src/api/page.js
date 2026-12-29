@@ -3,6 +3,7 @@
 // message that says what to do instead.
 import { APP } from '../config.js'
 import { FEW_PHOTOS, QUALITY_LEVELS } from '../engine/quality.js'
+import { creditLine, EXAMPLES } from '../examples.js'
 import * as store from '../store/app.js'
 import { exportModel, FORMATS } from '../export/index.js'
 
@@ -18,6 +19,7 @@ const needModel = () => {
 const describeScan = (s) => ({
   id: s.id,
   name: s.name,
+  example: s.example ?? null,
   kind: s.kind,
   createdAt: new Date(s.createdAt).toISOString(),
   quality: s.quality,
@@ -35,6 +37,14 @@ const api = {
 
   device: async () => (await import('../engine/pipeline.js')).deviceReport(),
   listScans: () => app.scans.map(describeScan),
+  /** Real photo sets that come with the app, with who to credit. */
+  listExamples: () => EXAMPLES.map((e) => ({ id: e.id, name: e.name, about: e.about, photos: e.files.length, megabytes: e.megabytes, realSize: e.size, credit: creditLine(e), source: e.credit.source })),
+  /** Starts loading an example as a new scan and returns at once. Follow it with status(). */
+  addExample: (id) => {
+    if (!EXAMPLES.some((e) => e.id === id)) throw new Error(`No example called ${id}. listExamples() has the ids.`)
+    store.addExample(id)
+    return api.status()
+  },
   openScan: async (id) => {
     await store.openScan(id)
     return describeScan(app.scan)

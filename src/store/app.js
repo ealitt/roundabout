@@ -7,6 +7,7 @@ import { pickFrames, pickPhotos } from '../engine/pick.js'
 import { PROBLEMS, ScanError, toScanError } from '../engine/errors.js'
 import { finished, NO_EDITS, quarterTurn, turnedBounds } from '../geometry/model.js'
 import * as db from './db.js'
+import { EXAMPLES, exampleUrl, getExample } from '../examples.js'
 
 export const app = reactive({
   screen: 'add', // add · setup · building · result
@@ -132,6 +133,44 @@ export async function addFiles(list, { into = null } = {}) {
     return scan.id
   } catch (err) {
     app.problem = problemFrom(err)
+    return null
+  } finally {
+    app.reading = null
+  }
+}
+
+/** Load one of the bundled photo sets and open it as a new scan. */
+export async function addExample(id) {
+  const example = getExample(id)
+  if (!example) throw new Error(`No example called ${id}. Use one of: ${EXAMPLES.map((e) => e.id).join(', ')}`)
+  if (app.reading) return null
+  const label = `Getting the photos of the ${example.name.toLowerCase()}`
+  app.problem = null
+  app.reading = { label, fraction: 0 }
+  try {
+    const files = new Array(example.files.length)
+    const queue = example.files.map((name, i) => ({ name, i }))
+    let done = 0
+    await Promise.all(
+      Array.from({ length: 6 }, async () => {
+        while (queue.length) {
+          const { name, i } = queue.shift()
+          const r = await fetch(exampleUrl(id, name))
+          if (!r.ok) throw new Error(`${name}: ${r.status}`)
+          const blob = await r.blob()
+          files[i] = new File([blob], name, { type: blob.type })
+          app.reading = { label, fraction: ++done / files.length }
+        }
+      }),
+    )
+    const scan = await addFiles(files)
+    if (!scan) return null
+    app.scan.example = id
+    app.scan.name = example.name
+    await persist()
+    return scan
+  } catch (err) {
+    app.problem = problemFrom(new ScanError('no-example', err?.message))
     return null
   } finally {
     app.reading = null

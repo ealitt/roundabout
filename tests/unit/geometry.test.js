@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { focusOf } from '../../src/geometry/cameras.js'
+import { focusOf, spreadViews } from '../../src/geometry/cameras.js'
 import { prepareObject, spreadColor } from '../../src/geometry/finish.js'
 import { cutPlane, dropCrumbs, inspect, weld } from '../../src/geometry/solid.js'
-import { footprint, seeded } from '../../src/geometry/table.js'
+import { findTable, footprint, seeded } from '../../src/geometry/table.js'
 
 export function box(sx, sy, sz, n = 4) {
   // A closed box made of n×n quads a side, welded.
@@ -86,6 +86,39 @@ describe('finding the object', () => {
     const { cloud, cameras } = scene()
     const run = () => prepareObject({ cloud, cameras, focus: focusOf(cameras) }).points.pos
     expect(run()).toEqual(run())
+  })
+})
+
+describe('a small patch of table', () => {
+  // A tall drum on a board that holds 8% of the points, as when photos stay close.
+  const random = seeded(3)
+  const pts = []
+  for (let i = 0; i < 9200; i++) {
+    const a = random() * 6.283
+    pts.push(0.6 * Math.cos(a), 0.6 * Math.sin(a), random() * 1.6 - 0.8)
+  }
+  for (let i = 0; i < 800; i++) {
+    const a = random() * 6.283
+    const r = 0.62 + random() * 0.3
+    pts.push(r * Math.cos(a), r * Math.sin(a), -0.8 + (random() - 0.5) * 0.01)
+  }
+  const cams = Array.from({ length: 24 }, (_, i) => [3 * Math.cos(i / 3.8), 3 * Math.sin(i / 3.8), 0.4 + (i % 3)])
+  it('is found whatever the random start', () => {
+    for (const s of [1, 2, 3, 4, 5]) {
+      const t = findTable(Float64Array.from(pts), cams, 1, { random: seeded(s) })
+      expect(t?.normal[2]).toBeGreaterThan(0.999)
+      expect(t.offset).toBeCloseTo(-0.8, 2)
+    }
+  })
+})
+
+describe('views for depth maps', () => {
+  const ring = Array.from({ length: 40 }, (_, i) => ({ uuid: `c${i}`, center: [Math.cos((i * Math.PI) / 20), Math.sin((i * Math.PI) / 20), 0] }))
+  it('keeps every view when there are few', () => expect(spreadViews(ring, 60)).toHaveLength(40))
+  it('spreads the ones it keeps around the object', () => {
+    const at = spreadViews(ring, 8).map((id) => Number(id.slice(1))).sort((a, b) => a - b)
+    expect(new Set(at).size).toBe(8)
+    expect(Math.max(...at.map((v, i) => (at[(i + 1) % 8] - v + 40) % 40))).toBeLessThanOrEqual(5)
   })
 })
 

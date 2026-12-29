@@ -107,7 +107,7 @@ describe('choosing frames', () => {
 describe('levels and progress', () => {
   it('has five levels that only go up', () => {
     expect(QUALITY_LEVELS.map((q) => q.id)).toEqual(['preview', 'low', 'medium', 'high', 'extra'])
-    const work = QUALITY_LEVELS.map((q) => q.frames * q.depth.maxDim ** 2 * q.depth.maxSources * q.depth.iterations)
+    const work = QUALITY_LEVELS.map((q) => q.maps * q.depth.maxDim ** 2 * q.depth.maxSources * q.depth.iterations)
     work.slice(1).forEach((w, i) => expect(w).toBeGreaterThan(work[i] * 1.8))
   })
   it('never moves the bar back and ends full', () => {

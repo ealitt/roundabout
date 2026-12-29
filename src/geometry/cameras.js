@@ -54,3 +54,24 @@ export function focusOf(cameras) {
   const radius = median(cameras.map((cam) => (distance * cam.half) / cam.f))
   return { center, radius, distance }
 }
+
+/**
+ * The `count` cameras that together see the object from the most sides: each next one is
+ * the farthest from all chosen before it. → their uuids
+ */
+export function spreadViews(cameras, count) {
+  if (cameras.length <= count) return cameras.map((c) => c.uuid)
+  const gap = cameras.map(() => Infinity)
+  const chosen = []
+  let next = 0
+  while (chosen.length < count) {
+    chosen.push(cameras[next].uuid)
+    const from = cameras[next].center
+    gap[next] = -1
+    cameras.forEach((cam, i) => {
+      if (gap[i] >= 0) gap[i] = Math.min(gap[i], Math.hypot(...cam.center.map((v, a) => v - from[a])))
+    })
+    next = gap.indexOf(Math.max(...gap))
+  }
+  return chosen
+}

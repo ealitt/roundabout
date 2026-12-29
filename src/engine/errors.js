@@ -1,5 +1,6 @@
 // Every way a build can stop, in words a student can act on.
 export const PROBLEMS = {
+  'no-example': { title: 'The example photos didn’t load', body: 'Examples come from the web the first time. Check your connection and try again.' },
   cancelled: { title: 'Stopped', body: 'Your photos are still here. Press Create model to start again.' },
   unreadable: {
     title: 'These photos can’t be opened here',

@@ -25,7 +25,7 @@ import { depthRunSettings, denseRunSettings, textureRunSettings } from '../../en
 import { MATCH_DEFAULTS, RECONSTRUCT_DEFAULTS, DETECT_SIFT_DEFAULTS, TEXTURE_PRESETS } from '../../engine/src/core/defaults.user.js'
 import { meshify, releaseIdleWorkers, stopRun, resetRun } from '../../engine/src/workers/computeClient.js'
 import { pageBytes } from '../../engine/src/core/bigArray.js'
-import { focusOf } from '../geometry/cameras.js'
+import { focusOf, spreadViews } from '../geometry/cameras.js'
 import { toBytes } from '../geometry/finish.js'
 import { graphicsCard } from './device.js'
 import { ScanError } from './errors.js'
@@ -175,7 +175,7 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
         matcher: 'bruteforce',
         ...MATCH_DEFAULTS,
         // Video frames come in order. A set of photos is compared in full while that is quick.
-        strategy: fromVideo ? 'sequential' : n <= 60 ? 'exhaustive' : 'retrieval',
+        strategy: fromVideo ? 'sequential' : n <= 80 ? 'exhaustive' : 'retrieval',
         sequentialOverlap: 8,
         sequentialLoopClosure: !!fromVideo,
         useGpu: runtime.useGpu,
@@ -196,6 +196,11 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
       recon.setRegion({ min: focus.center.map((v) => v - h), max: focus.center.map((v) => v + h) })
     }
 
+    // Depth maps are the slow part, so past `maps` only the views that add the most get one.
+    const keep = new Set(spreadViews(cameras, level.maps))
+    const rest = images.images.filter((i) => !keep.has(i.uuid)).map((i) => i.id)
+    if (rest.length) images.setImagesEnabled(rest, false)
+
     begin('depth')
     check(await pipeline.runComputeDepthMaps(depthRunSettings(level.depth, runtime)), 'no-depth')
 
@@ -203,6 +208,8 @@ export async function reconstructPhotos({ files, level, fromVideo, onStep, onLiv
     check(await pipeline.runDensify(denseRunSettings({ step: level.step }, runtime)), 'no-depth')
     const dense = recon.mainDenseCloud
     if (!dense?.count) throw new ScanError('no-depth')
+    // All of them again, for the photo texture.
+    if (rest.length) images.setImagesEnabled(rest, true)
     return {
       cloud: { count: dense.count, pos: dense.pos, nrm: dense.nrm, col: dense.col },
       cameras,
@@ -300,6 +307,7 @@ function cameraList(map, images) {
     const R = cam.R.map((row) => [...row])
     const t = [...cam.t]
     return {
+      uuid,
       name: names.get(uuid) ?? '',
       R,
       t,
