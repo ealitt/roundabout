@@ -1,8 +1,12 @@
 //! The window: Add, Set up, Build, Model.
 mod add;
 mod building;
+mod icons;
+mod log_panel;
+mod looking;
 mod models_dialog;
 mod result;
+mod settings;
 mod setup;
 pub mod theme;
 pub mod view3d;
@@ -18,13 +22,13 @@ use roundabout_engine::pipeline::{self, Input, Settings};
 use roundabout_engine::carve::Outline;
 use roundabout_engine::segment::{self, Hint, Sam2};
 use roundabout_engine::sharp::{self, Sample};
-use roundabout_engine::{export, photos};
+use roundabout_engine::{export, log, photos};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use view3d::View;
+use view3d::{Ready, View};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Screen {
@@ -42,10 +46,21 @@ pub struct Prefs {
     pub theme: String,
     pub card: String,
     pub quality: String,
+    /// The controls stand on this side of the picture.
+    pub side: Side,
+    /// Show the log along the bottom.
+    pub log: bool,
+}
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    #[default]
+    Right,
 }
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { advanced: false, theme: "system".into(), card: "auto".into(), quality: "preview".into() }
+        Prefs { advanced: false, theme: "system".into(), card: "auto".into(), quality: "preview".into(), side: Side::Right, log: false }
     }
 }
 impl Prefs {
@@ -106,12 +121,12 @@ pub enum Msg {
     Moment(PathBuf, f64, ColorImage),
     Samples(PathBuf, Vec<Sample>),
     ToClick(PathBuf, ColorImage),
+    Large(PathBuf, Option<ColorImage>),
     Outlined(usize, std::result::Result<Outline, String>),
-    Log(String),
     Step(&'static str, f32, String),
     Live(Snapshot),
-    Built(Box<std::result::Result<(Entry, Scan), String>>),
-    Opened(Box<std::result::Result<(Entry, Scan), String>>),
+    Built(Box<std::result::Result<(Entry, Scan, Ready), String>>),
+    Opened(Box<std::result::Result<(Entry, Scan, Ready), String>>),
     Cover(String, ColorImage),
     Got(std::result::Result<(), String>),
     Saved(std::result::Result<Vec<PathBuf>, String>),
@@ -132,7 +147,6 @@ pub struct Run {
     pub step: &'static str,
     pub inside: f32,
     pub note: String,
-    pub log: Vec<String>,
     pub begun: std::time::Instant,
     pub stopping: bool,
     pub with_cut: bool,
@@ -167,6 +181,12 @@ pub struct App {
     pub cards: Vec<(String, String)>,
     pub ask_delete: Option<String>,
     pub storage: bool,
+    pub settings_open: bool,
+    /// The photo shown large.
+    pub looking: Option<looking::Looking>,
+    logo: TextureHandle,
+    /// The log as shown, and how long it was then.
+    shown: (usize, Vec<String>),
     pub sam3: models_dialog::Sam3Dialog,
     pub about: bool,
     post: Post,
@@ -176,6 +196,7 @@ pub struct App {
 }
 
 pub fn open(files: Vec<PathBuf>) -> std::process::ExitCode {
+    log::open("Roundabout", log::path());
     work::sweep();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title("Roundabout").with_inner_size([1180.0, 780.0]).with_min_inner_size([820.0, 560.0]).with_icon(icon()).with_app_id("roundabout"),
@@ -190,21 +211,13 @@ pub fn open(files: Vec<PathBuf>) -> std::process::ExitCode {
         }
     }
 }
-/// A ring of cameras around a small block.
+fn logo() -> ColorImage {
+    let i = image::load_from_memory(include_bytes!("../../../../assets/logo.png")).expect("the logo").into_rgba8();
+    ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], i.as_raw())
+}
 pub fn icon() -> egui::IconData {
-    let n = 128u32;
-    let mut rgba = vec![0u8; (n * n * 4) as usize];
-    for y in 0..n {
-        for x in 0..n {
-            let (u, v) = ((x as f32 + 0.5) / n as f32 * 2.0 - 1.0, (y as f32 + 0.5) / n as f32 * 2.0 - 1.0);
-            let round = (u.abs().max(0.6) - 0.6).hypot(v.abs().max(0.6) - 0.6) < 0.36;
-            let ring = (0..8).any(|k| { let a = k as f32 * std::f32::consts::FRAC_PI_4; (u - 0.62 * a.cos()).hypot(v - 0.62 * a.sin()) < 0.1 });
-            let block = u.abs() + v.abs() < 0.34;
-            let c = if !round { [0; 4] } else if ring || block { [255, 255, 255, 255] } else { [11, 107, 87, 255] };
-            rgba[((y * n + x) * 4) as usize..][..4].copy_from_slice(&c);
-        }
-    }
-    egui::IconData { rgba, width: n, height: n }
+    let i = image::load_from_memory(include_bytes!("../../../../assets/logo.png")).expect("the logo").into_rgba8();
+    egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
 }
 
 pub fn small(img: image::RgbImage, max: u32) -> ColorImage {
@@ -241,6 +254,10 @@ impl App {
             cards: vec![],
             ask_delete: None,
             storage: false,
+            settings_open: false,
+            looking: None,
+            shown: (0, vec![]),
+            logo: cc.egui_ctx.load_texture("logo", logo(), egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear))),
             sam3: Default::default(),
             about: false,
             post: Post(tx, cc.egui_ctx.clone()),
@@ -250,6 +267,13 @@ impl App {
         };
         app.apply_theme(&cc.egui_ctx);
         app.refresh_library();
+        app.aside(|p| {
+            for e in crate::examples::all() {
+                if let Some(i) = e.cover().and_then(|c| image::open(c).ok()) {
+                    p.send(Msg::Cover(format!("example {}", e.id), small(i.into_rgb8(), 560)));
+                }
+            }
+        });
         if !files.is_empty() {
             app.add(files);
         }
@@ -270,7 +294,7 @@ impl App {
     pub fn refresh_library(&mut self) {
         self.library = library::list();
         let want: Vec<String> = self.library.iter().filter(|e| !self.covers.contains_key(&e.id)).map(|e| e.id.clone()).collect();
-        self.covers.retain(|id, _| self.library.iter().any(|e| e.id == *id));
+        self.covers.retain(|id, _| id.starts_with("example ") || self.library.iter().any(|e| e.id == *id));
         if want.is_empty() {
             return;
         }
@@ -289,7 +313,7 @@ impl App {
         let fresh: Vec<PathBuf> = photos::gather(&paths).into_iter().filter(|p| !self.items.iter().any(|i| i.input.path == *p)).collect();
         if fresh.is_empty() {
             if self.items.is_empty() {
-                self.trouble = Some(("Nothing to open there".into(), "Roundabout opens JPEG, PNG, TIFF, WebP and HEIC photos, and videos such as MP4 and MOV.".into()));
+                self.sorry("Nothing to open there", "Roundabout opens JPEG, PNG, TIFF, WebP and HEIC photos, and videos such as MP4 and MOV.".into());
             }
             return;
         }
@@ -440,22 +464,22 @@ impl App {
         let name = self.open.as_ref().filter(|o| o.entry.inputs == inputs).map_or_else(|| work::name_for(&inputs), |o| o.entry.name.clone());
         let r = Request { name, inputs, settings: self.settings.clone(), card: self.prefs.card.clone() };
         let post = self.post.clone();
-        let job = Job::new(move |e| {
-            post.send(match e {
-                Event::Progress { step, fraction, note } => Msg::Step(step, fraction, note),
-                Event::Live(s) => Msg::Live(s),
-                Event::Log(t) => Msg::Log(t),
-            })
+        let job = Job::new(move |e| match e {
+            Event::Progress { step, fraction, note } => post.send(Msg::Step(step, fraction, note)),
+            Event::Live(s) => post.send(Msg::Live(s)),
+            // The log keeps these itself.
+            Event::Log(_) => {}
         });
-        self.run = Some(Run { job: job.clone(), step: "frames", inside: 0.0, note: String::new(), log: vec![], begun: std::time::Instant::now(), stopping: false, with_cut: r.settings.cut.is_some() });
+        self.run = Some(Run { job: job.clone(), step: "frames", inside: 0.0, note: String::new(), begun: std::time::Instant::now(), stopping: false, with_cut: r.settings.cut.is_some() });
         if let Some(v) = &mut self.view {
             v.clear();
             v.turning = true;
         }
         self.open = None;
         self.screen = Screen::Building;
+        let room = self.room();
         self.aside(move |post| {
-            let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work::run(&r, &job)));
+            let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work::run(&r, &job).map(|(e, s)| { let v = view3d::ready(&s, room); (e, s, v) })));
             let out = match got {
                 Ok(Ok(x)) => Ok(x),
                 Ok(Err(e)) => Err(if job.cancelled() { String::new() } else { in_words(&e) }),
@@ -466,14 +490,19 @@ impl App {
     }
     pub fn open_scan(&mut self, id: &str) {
         let id = id.to_string();
-        self.aside(move |p| p.send(Msg::Opened(Box::new(library::open(&id).map_err(|e| in_words(&e))))));
+        let room = self.room();
+        self.aside(move |p| p.send(Msg::Opened(Box::new(library::open(&id).map(|(e, s)| { let v = view3d::ready(&s, room); (e, s, v) }).map_err(|e| in_words(&e))))));
     }
-    fn show(&mut self, entry: Entry, scan: Scan) {
+    pub fn room(&self) -> view3d::Room {
+        self.view.as_ref().map_or_else(Default::default, View::room)
+    }
+    /// Brings up a finished model.
+    pub fn show(&mut self, entry: Entry, scan: Scan, ready: Ready) {
         if let Some(v) = &mut self.view {
             v.shape_only = false;
             v.turning = false;
             v.away = 2.0;
-            v.show_scan(&scan);
+            v.show_scan(&scan, ready);
         }
         let again = roundabout_engine::quality::LEVELS.iter().skip_while(|l| l.id != entry.facts.quality).nth(1).map_or(entry.facts.quality.clone(), |l| l.id.into());
         let mut o = Open { entry, scan, axis: 2, length: String::new(), saved: None, saving: false, again, size: [0.0; 3] };
@@ -490,7 +519,7 @@ impl App {
             }
             match library::change(&o.entry.id, Some(&o.entry.name), Some(o.scan.edits)) {
                 Ok(e) => o.entry = e,
-                Err(e) => self.trouble = Some(("This change could not be saved".into(), in_words(&e))),
+                Err(e) => self.sorry("This change could not be saved", in_words(&e)),
             }
         }
     }
@@ -502,7 +531,7 @@ impl App {
             self.items.clear();
             let paths = inputs.iter().map(|i| i.path.clone()).filter(|p| p.exists()).collect::<Vec<_>>();
             if paths.is_empty() {
-                self.trouble = Some(("The photos are no longer there".into(), "They were moved or deleted since this model was made. Add them again to build it anew.".into()));
+                self.sorry("The photos are no longer there", "They were moved or deleted since this model was made. Add them again to build it anew.".into());
                 self.screen = Screen::Add;
                 return;
             }
@@ -539,6 +568,11 @@ impl App {
         }
     }
 
+    /// Something went wrong: said in a box, and kept in the log.
+    pub fn sorry(&mut self, title: &str, text: String) {
+        log::note(format!("SAID: {title}. {text}"));
+        self.trouble = Some((title.into(), text));
+    }
     fn hear(&mut self, ctx: &egui::Context) {
         while let Ok(m) = self.news.try_recv() {
             let show = |name: &str, img: ColorImage| ctx.load_texture(name, img, egui::TextureOptions::LINEAR);
@@ -588,6 +622,11 @@ impl App {
                         self.outline();
                     }
                 }
+                Msg::Large(p, img) => {
+                    if let Some(l) = &mut self.looking {
+                        l.got(p, img.map(|i| show("large", i)));
+                    }
+                }
                 Msg::Outlined(turn, r) => {
                     if turn != 0 && turn != self.outline_turn {
                         continue;
@@ -614,11 +653,6 @@ impl App {
                         (r.step, r.inside, r.note) = (step, inside, note);
                     }
                 }
-                Msg::Log(t) => {
-                    if let Some(r) = &mut self.run {
-                        r.log.push(t);
-                    }
-                }
                 Msg::Live(s) => {
                     if let (Some(v), Some(_)) = (&mut self.view, &self.run) {
                         v.show_points(&s);
@@ -628,18 +662,18 @@ impl App {
                     self.run = None;
                     self.refresh_library();
                     match *r {
-                        Ok((e, s)) => self.show(e, s),
+                        Ok((e, s, v)) => self.show(e, s, v),
                         Err(why) => {
                             self.screen = Screen::Setup;
                             if !why.is_empty() {
-                                self.trouble = Some(("No model this time".into(), why));
+                                self.sorry("No model this time", why);
                             }
                         }
                     }
                 }
                 Msg::Opened(r) => match *r {
-                    Ok((e, s)) => self.show(e, s),
-                    Err(why) => self.trouble = Some(("This scan could not be opened".into(), why)),
+                    Ok((e, s, v)) => self.show(e, s, v),
+                    Err(why) => self.sorry("This scan could not be opened", why),
                 },
                 Msg::Cover(id, img) => {
                     let t = show("cover", img);
@@ -661,8 +695,7 @@ impl App {
         let p = theme::paint(ui);
         egui::Panel::top("bar").frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin::symmetric(16, 8))).show(ui, |ui| {
             ui.horizontal(|ui| {
-                let home = ui.add_enabled(self.run.is_none(), egui::Button::new(RichText::new("Roundabout").font(egui::FontId::new(17.0, theme::strong()))).fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::NONE));
-                if home.on_hover_text("Back to all scans").clicked() {
+                if self.home(ui).clicked() {
                     self.screen = Screen::Add;
                     self.items.clear();
                     self.clicking = Clicking::default();
@@ -670,25 +703,48 @@ impl App {
                     self.refresh_library();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::quiet(ui, "About").clicked() {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if theme::icon(ui, "cog", "Settings", false).clicked() {
+                        self.settings_open = true;
+                    }
+                    if theme::icon(ui, "info", "About", false).clicked() {
                         self.about = true;
                     }
-                    if theme::quiet(ui, "Storage").clicked() {
+                    if theme::icon(ui, "storage", "Storage", false).clicked() {
                         self.storage = true;
                     }
-                    let (next, label) = match self.prefs.theme.as_str() {
-                        "system" => ("light", "Colors: system"),
-                        "light" => ("dark", "Colors: light"),
-                        _ => ("system", "Colors: dark"),
-                    };
-                    if theme::quiet(ui, label).clicked() {
-                        self.prefs.theme = next.into();
+                    // One press goes to the other look. Settings has the computer's own too.
+                    let dark = ui.visuals().dark_mode;
+                    if theme::icon(ui, if dark { "sun" } else { "moon" }, if dark { "Use light colors" } else { "Use dark colors" }, false).clicked() {
+                        self.prefs.theme = if dark { "light" } else { "dark" }.into();
                         self.prefs.write();
                         self.apply_theme(ui.ctx());
+                    }
+                    if self.prefs.log && theme::icon(ui, "log", "Hide the log", true).clicked() {
+                        self.prefs.log = false;
+                        self.prefs.write();
                     }
                 });
             });
         });
+    }
+    /// The logo and the name, which lead back to the first screen.
+    fn home(&self, ui: &mut Ui) -> egui::Response {
+        let p = theme::paint(ui);
+        let on = self.run.is_none();
+        let name = ui.painter().layout_no_wrap("Roundabout".into(), egui::FontId::new(17.0, theme::strong()), p.ink);
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(28.0 + 10.0 + name.size().x + 20.0, 36.0), if on { egui::Sense::click() } else { egui::Sense::hover() });
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, "Roundabout"));
+        if on && (r.hovered() || r.has_focus()) {
+            ui.painter().rect_filled(rect, 6, p.hover);
+        }
+        egui::Image::new((self.logo.id(), egui::vec2(28.0, 28.0))).paint_at(ui, egui::Rect::from_min_size(rect.min + egui::vec2(6.0, 4.0), egui::vec2(28.0, 28.0)));
+        ui.painter().galley(egui::pos2(rect.left() + 44.0, rect.center().y - name.size().y / 2.0), name, p.ink);
+        if on { r.on_hover_text("Back to all scans").on_hover_cursor(egui::CursorIcon::PointingHand) } else { r }
+    }
+    /// The panel with the controls, on the side the person chose.
+    pub fn side(&self, id: &'static str) -> egui::Panel {
+        if self.prefs.side == Side::Left { egui::Panel::left(id) } else { egui::Panel::right(id) }.resizable(false)
     }
     /// Basic or Advanced, the same switch on every screen that has more to offer.
     pub fn depth_switch(&mut self, ui: &mut Ui) {
@@ -723,7 +779,7 @@ impl App {
             if r.inner.0 {
                 let done = if id == "*" { library::clear().map(|_| ()) } else { library::delete(&id) };
                 if let Err(e) = done {
-                    self.trouble = Some(("Not everything could be deleted".into(), in_words(&e)));
+                    self.sorry("Not everything could be deleted", in_words(&e));
                 }
                 if self.open.as_ref().is_some_and(|o| id == "*" || o.entry.id == id) {
                     self.open = None;
@@ -771,6 +827,8 @@ impl App {
                 self.about = false;
             }
         }
+        self.settings_box(&ctx);
+        self.look_large(&ctx);
         if let Some(post) = self.sam3.window(&ctx, &self.post) {
             self.aside(post);
         }
@@ -799,7 +857,11 @@ impl eframe::App for App {
                 self.add(dropped);
             }
         }
+        if ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
+            self.settings_open = true;
+        }
         self.bar(ui);
+        self.log_panel(ui);
         match self.screen {
             Screen::Add => self.add_screen(ui),
             Screen::Setup => self.setup_screen(ui),

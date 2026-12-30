@@ -87,15 +87,21 @@ impl Job {
         (self.sink)(Event::Live(s))
     }
     pub fn log(&self, text: impl AsRef<str>) {
+        crate::log::note(format!("  {}", text.as_ref()));
         (self.sink)(Event::Log(format!("{:7.1}s  {}", self.begun.elapsed().as_secs_f64(), text.as_ref())))
     }
     /// Runs one step, notes how long it took, and stops first if the person asked to.
     pub fn step<T>(&self, step: &'static str, run: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
         self.check()?;
         self.progress(step, 0.0, "");
+        crate::log::note(format!("{step}: started"));
         let t = Instant::now();
         let out = run();
-        self.spent.lock().unwrap().push((step, t.elapsed().as_secs_f64()));
+        let took = t.elapsed().as_secs_f64();
+        let (used, all) = crate::log::memory();
+        let how = out.as_ref().err().map_or("done".to_string(), |e| format!("FAILED, {e:#},"));
+        crate::log::note(format!("{step}: {how} in {took:.1} s, {:.1} of {:.0} GB memory in use", used as f64 / 1e9, all as f64 / 1e9));
+        self.spent.lock().unwrap().push((step, took));
         self.check()?;
         out
     }

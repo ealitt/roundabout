@@ -34,6 +34,8 @@ roundabout-cli list               Finished scans
 roundabout-cli export ID FILE     Export one again
 roundabout-cli picture ID FILE    A picture of it (.png or .jpg)
 roundabout-cli delete ID|--all    Delete one scan, or all of them
+roundabout-cli examples           The example photos and video that come with the app
+roundabout-cli log                What the window did last, line by line
 roundabout-cli levers             Quality levels and every control
 roundabout-cli cards              Graphics cards
 roundabout-cli models             SAM 2 and SAM 3, and their licenses
@@ -41,7 +43,23 @@ roundabout-cli models get sam3    Read Meta's license, accept it, and download S
 roundabout-cli models remove sam3
 roundabout-cli mcp                Serve agents over MCP (standard input and output)
 
-Add --json to build, list, levers, cards and models for output that programs can read.";
+Add --json to build, list, examples, levers, cards and models for output that programs can read.";
+
+/// The examples, as the command line and the MCP server give them out.
+pub fn examples() -> Result<serde_json::Value> {
+    let all = crate::examples::all();
+    if all.is_empty() {
+        bail!("The examples did not come with this copy of Roundabout.");
+    }
+    all.iter()
+        .map(|e| {
+            let f = e.files()?;
+            // A video by its file, photos by their folder.
+            let path = if f.len() == 1 { f[0].clone() } else { f[0].parent().unwrap().to_path_buf() };
+            Ok(serde_json::json!({"example": e.id, "name": e.name, "about": e.about(), "path": path, "files": f.len(), "credit": format!("{} by {}. {}. {}", e.credit.title, e.credit.by, e.credit.license, e.credit.source)}))
+        })
+        .collect()
+}
 
 pub fn main() -> ExitCode {
     if run_all() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
@@ -154,6 +172,21 @@ fn run(args: Vec<String>) -> Result<()> {
                 }
             }
             Ok(())
+        }
+        "examples" => {
+            a.only(&["json"])?;
+            let all = examples()?;
+            if json {
+                show(all);
+            } else {
+                for e in all.as_array().unwrap() {
+                    println!("{:8} {}, {}\n         {}\n         {}", e["example"].as_str().unwrap(), e["name"].as_str().unwrap(), e["about"].as_str().unwrap(), e["path"].as_str().unwrap(), e["credit"].as_str().unwrap());
+                }
+            }
+        }
+        "log" => {
+            a.only(&[])?;
+            println!("{}", std::fs::read_to_string(roundabout_engine::log::path()).context("The window has not been opened yet")?);
         }
         "cards" => {
             let all = gpu::cards();

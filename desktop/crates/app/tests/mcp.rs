@@ -43,7 +43,11 @@ fn an_agent_can_find_its_way() {
     assert_eq!(a.ask("initialize", json!({"protocolVersion": "2025-06-18"}))["serverInfo"]["name"], "roundabout");
     writeln!(a.1, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
     let tools = a.ask("tools/list", json!({}))["tools"].as_array().unwrap().len();
-    assert_eq!(tools, 14);
+    assert_eq!(tools, 16);
+    let six = a.fine("list_examples", json!({}));
+    assert!(six["examples"].as_array().unwrap().len() == 6 && std::path::Path::new(six["examples"][0]["path"].as_str().unwrap()).is_dir());
+    assert!(a.call("read_log", json!({}))["content"][0]["text"].as_str().unwrap().contains("Roundabout for agents"));
+    a.refused("read_log", json!({"of": "window"}), "has not been opened");
     assert!(a.call("read_guide", json!({}))["content"][0]["text"].as_str().unwrap().contains("The order that works"));
     assert_eq!(a.fine("list_controls", json!({}))["levels"].as_array().unwrap().len(), 5);
     a.fine("check_computer", json!({}));

@@ -3,6 +3,7 @@
 use anyhow::Result;
 use roundabout_engine::gpu::{cards, Gpu};
 use roundabout_engine::job::Job;
+use roundabout_engine::log;
 use roundabout_engine::library::{self, Entry};
 use roundabout_engine::model::Scan;
 use roundabout_engine::models::data_dir;
@@ -36,9 +37,12 @@ pub fn choices() -> Vec<(String, String)> {
     out
 }
 
-/// A name for a new scan: the folder the photos lie in, or the video's own name.
+/// A name for a new scan: the folder the photos lie in, the video's own name, or the example's.
 pub fn name_for(inputs: &[Input]) -> String {
     let Some(first) = inputs.first() else { return "Scan".into() };
+    if let Some(e) = crate::examples::of(&first.path) {
+        return e.name.clone();
+    }
     let from = if first.is_video() { first.path.file_stem() } else { first.path.parent().and_then(|p| p.file_name()) };
     from.map(|n| n.to_string_lossy().replace(['_', '-'], " ").trim().to_string()).filter(|n| !n.is_empty()).unwrap_or("Scan".into())
 }
@@ -54,8 +58,12 @@ pub fn run(r: &Request, job: &Job) -> Result<(Entry, Scan)> {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let work = scratch().join(format!("{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
     let gpu = card(&r.card);
+    log::note(format!("Build {:?}: {} files, {:?} quality, on {}, settings {}", r.name, r.inputs.len(), r.settings.quality, r.card, serde_json::to_string(&r.settings).unwrap_or_default()));
     let built = pipeline::build(&r.inputs, &r.settings, gpu.as_deref(), &work, job);
     let _ = std::fs::remove_dir_all(&work);
+    if let Err(e) = &built {
+        log::note(format!("FAILED: {e:#}"));
+    }
     let b = built?;
     let e = library::save(&b.scan, &r.name, &r.inputs, &r.settings, &b.sorted)?;
     Ok((e, b.scan))

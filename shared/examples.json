@@ -1,0 +1,112 @@
+{
+  "about": "The example scans of the web app and the desktop app. A number under files means that many photos, 001.jpg and up. Files and credits: public/examples.",
+  "examples": [
+    {
+      "id": "hound",
+      "name": "Stone hound",
+      "about": "65 phone photos, walking around it",
+      "kind": "photos",
+      "megabytes": 20,
+      "size": null,
+      "files": 65,
+      "credit": {
+        "title": "Ascott Hound",
+        "by": "Daniel Pett",
+        "source": "https://github.com/portableant/ascottHouseHound",
+        "license": "CC BY 4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "changes": "65 of the 121 photos, made smaller, with number plates blurred"
+      }
+    },
+    {
+      "id": "head",
+      "name": "Buddha head",
+      "about": "67 photos, walking around it",
+      "kind": "photos",
+      "megabytes": 12,
+      "size": null,
+      "files": 67,
+      "credit": {
+        "title": "Buddha Dataset",
+        "by": "Simone Gasparini, Fabien Castan and Yann Lanthony, for AliceVision",
+        "source": "https://github.com/alicevision/dataset_buddha",
+        "license": "CC BY 4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "changes": "Photos made smaller and saved as JPEG"
+      }
+    },
+    {
+      "id": "pot",
+      "name": "Clay pot",
+      "about": "81 photos of a small pot on a printed scale",
+      "kind": "photos",
+      "megabytes": 24,
+      "size": null,
+      "files": 81,
+      "credit": {
+        "title": "dataset_flowerpot",
+        "by": "Natowi",
+        "source": "https://github.com/natowi/dataset_flowerpot",
+        "license": "CC BY-SA 4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+        "changes": "Photos made smaller"
+      }
+    },
+    {
+      "id": "skull",
+      "name": "Model skull",
+      "about": "72 photos on a turntable. None look down: try Cut out the object to get the top",
+      "kind": "photos",
+      "megabytes": 10,
+      "size": null,
+      "files": 72,
+      "credit": {
+        "title": "Photogrammetry Test Set: Skull - Turntable - Strong Lights - White Background - Dotted",
+        "by": "alansartlog",
+        "source": "https://github.com/AlansCodeLog/photogrammetry-test-sets",
+        "license": "CC BY 4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "changes": "Photos made smaller"
+      }
+    },
+    {
+      "id": "drone",
+      "name": "Red drone",
+      "about": "A 40 second phone video, two rounds. Thin arms, so a hard one",
+      "kind": "video",
+      "megabytes": 11,
+      "size": null,
+      "files": [
+        "drone.mp4"
+      ],
+      "credit": {
+        "title": "Drone.mp4 in From-video-to-3D-object",
+        "by": "Y Patterns (YaadR)",
+        "source": "https://github.com/YaadR/From-video-to-3D-object",
+        "license": "MIT",
+        "licenseUrl": "https://github.com/YaadR/From-video-to-3D-object/blob/HEAD/LICENSE",
+        "changes": "Saved again without its sound"
+      }
+    },
+    {
+      "id": "chair",
+      "name": "Garden chair",
+      "about": "An iPhone LiDAR scan from the front, 70 depth pictures and 24 photos",
+      "kind": "lidar",
+      "megabytes": 14,
+      "size": "The size comes from LiDAR.",
+      "files": [
+        "chair.zip"
+      ],
+      "credit": {
+        "title": "chair_scan in 3dScannerApp_samples",
+        "by": "Laan Labs",
+        "source": "https://github.com/laanlabs/3dScannerApp_samples",
+        "license": "MIT",
+        "licenseUrl": "https://github.com/laanlabs/3dScannerApp_samples/blob/HEAD/LICENSE",
+        "changes": "Photos made smaller, and the place it was scanned at removed"
+      },
+      "photosAbout": "24 photos from an iPhone LiDAR scan, all from the front"
+    }
+  ]
+}

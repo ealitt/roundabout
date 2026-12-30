@@ -5,6 +5,8 @@ use eframe::egui_wgpu::{wgpu, RenderState};
 use roundabout_engine::job::Snapshot;
 use roundabout_engine::math::{cross, dot, unit, M3, V3};
 use roundabout_engine::model::Scan;
+use roundabout_engine::{log, photos};
+use image::RgbaImage;
 use roundabout_engine::solid::{normals, Mesh};
 use wgpu::util::DeviceExt;
 
@@ -73,6 +75,90 @@ pub struct View {
     crop: Option<([f32; 3], [f32; 3])>,
     stale: bool,
     dark: Option<bool>,
+    /// The card had no room for all of the model.
+    pub missing: bool,
+}
+
+/// No piece of a model is larger than this. Cards promise 256 MB, and a fine model needs more.
+const PIECE: u64 = 128 << 20;
+#[derive(Clone, Copy)]
+pub struct Room {
+    pub picture: u32,
+    pub piece: u64,
+}
+impl Default for Room {
+    fn default() -> Self {
+        Room { picture: 8192, piece: PIECE }
+    }
+}
+type Piece = (Vec<Corner>, Vec<[u32; 3]>);
+/// A scan in the form the card takes. Made beside the window, since a fine one takes a while.
+pub struct Ready {
+    pieces: Vec<Piece>,
+    /// The photo color, with smaller and smaller copies so it does not shimmer from afar.
+    picture: Option<Vec<RgbaImage>>,
+}
+
+pub fn ready(s: &Scan, room: Room) -> Ready {
+    let n = normals(&s.solid);
+    let Some(w) = &s.wrapped else {
+        let corner = |i: usize| Corner { pos: s.solid.pos[i], nrm: n[i], col: [s.solid.col[i][0], s.solid.col[i][1], s.solid.col[i][2], 255], uv: [0.0; 2] };
+        return Ready { pieces: cut(s.solid.pos.len(), &s.solid.tri, corner, room.piece), picture: None };
+    };
+    // Corners that lie on a seam share the solid's direction, or the seam would show. Both
+    // have the same triangles in the same order.
+    let mut nrm = vec![[0f32; 3]; w.pos.len()];
+    if w.tri.len() == s.solid.tri.len() {
+        for (a, b) in w.tri.iter().zip(&s.solid.tri) {
+            (0..3).for_each(|k| nrm[a[k] as usize] = n[b[k] as usize]);
+        }
+    } else {
+        nrm = normals(&Mesh { pos: w.pos.clone(), col: vec![], tri: w.tri.clone() });
+    }
+    let (pw, ph) = photos::fit(w.picture.width(), w.picture.height(), room.picture);
+    let mut now = photos::shrink((*w.picture).clone(), pw, ph);
+    let mut levels = vec![];
+    for l in 0..pw.max(ph).ilog2().min(6) + 1 {
+        if l > 0 {
+            let (w, h) = now.dimensions();
+            now = photos::shrink(now, (w / 2).max(1), (h / 2).max(1));
+        }
+        let (w, h) = now.dimensions();
+        levels.push(RgbaImage::from_raw(w, h, now.as_raw().chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect()).unwrap());
+    }
+    let corner = |i: usize| Corner { pos: w.pos[i], nrm: nrm[i], col: [255; 4], uv: w.uv[i] };
+    Ready { pieces: cut(w.pos.len(), &w.tri, corner, room.piece), picture: Some(levels) }
+}
+/// Cuts a mesh into pieces whose corners and triangles each stay under `most` bytes.
+fn cut(corners: usize, tri: &[[u32; 3]], corner: impl Fn(usize) -> Corner, most: u64) -> Vec<Piece> {
+    let (most_c, most_t) = ((most as usize / size_of::<Corner>()).max(3), (most as usize / size_of::<[u32; 3]>()).max(1));
+    let mut out: Vec<Piece> = vec![];
+    // Where a corner went in the piece it was last used in.
+    let mut at = vec![(u32::MAX, 0u32); corners];
+    for t in tri {
+        if out.last().is_none_or(|(c, t)| c.len() + 3 > most_c || t.len() == most_t) {
+            out.push(Default::default());
+        }
+        let k = out.len() as u32 - 1;
+        let (c, list) = out.last_mut().unwrap();
+        list.push(t.map(|i| {
+            let a = &mut at[i as usize];
+            if a.0 != k {
+                *a = (k, c.len() as u32);
+                c.push(corner(i as usize));
+            }
+            a.1
+        }));
+    }
+    out
+}
+/// Runs `make`, and says what the card complained about. Unasked, a complaint ends the app.
+fn caught<T>(d: &wgpu::Device, make: impl FnOnce() -> T) -> (T, Option<String>) {
+    let memory = d.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let valid = d.push_error_scope(wgpu::ErrorFilter::Validation);
+    let out = make();
+    let bad = [pollster::block_on(valid.pop()), pollster::block_on(memory.pop())].into_iter().flatten().next();
+    (out, bad.map(|e| e.to_string()))
 }
 
 const SHADER: &str = include_str!("view3d.wgsl");
@@ -135,6 +221,7 @@ impl View {
             crop: None,
             stale: true,
             dark: None,
+            missing: false,
             rs: rs.clone(),
         }
     }
@@ -144,27 +231,24 @@ impl View {
         self.rs.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.skin_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&s) }] })
     }
     fn upload(&self, corners: &[Corner], tri: Option<&[[u32; 3]]>, skin: wgpu::BindGroup) -> Option<Drawn> {
-        let d = &self.rs.device;
-        let (a, b) = (size_of_val(corners) as u64, tri.map_or(0, |t| size_of_val(t) as u64));
-        // A mesh past what the card takes in one piece is left out rather than ending the app.
-        if corners.is_empty() || a.max(b) > d.limits().max_buffer_size {
+        if corners.is_empty() {
             return None;
         }
+        let d = &self.rs.device;
         let make = |bytes: &[u8], usage| d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytes, usage });
-        Some(Drawn { corners: make(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: tri.map(|t| (make(bytemuck::cast_slice(t), wgpu::BufferUsages::INDEX), t.len() as u32 * 3)), count: corners.len() as u32, skin })
+        let made = || Drawn { corners: make(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: tri.map(|t| (make(bytemuck::cast_slice(t), wgpu::BufferUsages::INDEX), t.len() as u32 * 3)), count: corners.len() as u32, skin };
+        let (out, bad) = caught(d, made);
+        if let Some(e) = &bad {
+            log::note(format!("3D VIEW: {e}"));
+        }
+        bad.is_none().then_some(out)
     }
-    /// The photo color, with smaller and smaller copies so it does not shimmer from afar.
-    fn picture(&self, img: &image::RgbImage) -> wgpu::TextureView {
-        let most = self.rs.device.limits().max_texture_dimension_2d;
-        let (w, h) = roundabout_engine::photos::fit(img.width(), img.height(), most);
-        let mut now = roundabout_engine::photos::shrink(img.clone(), w, h);
-        let levels = w.max(h).ilog2().min(6) + 1;
-        let t = self.rs.device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: levels, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: FORMAT, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[] });
-        for l in 0..levels {
-            let (w, h) = now.dimensions();
-            let rgba: Vec<u8> = now.as_raw().chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
-            self.rs.queue.write_texture(wgpu::TexelCopyTextureInfo { texture: &t, mip_level: l, origin: Default::default(), aspect: Default::default() }, &rgba, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
-            now = roundabout_engine::photos::shrink(now, (w / 2).max(1), (h / 2).max(1));
+    fn picture(&self, levels: &[RgbaImage]) -> wgpu::TextureView {
+        let (w, h) = levels[0].dimensions();
+        let t = self.rs.device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: levels.len() as u32, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: FORMAT, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[] });
+        for (l, img) in levels.iter().enumerate() {
+            let (w, h) = img.dimensions();
+            self.rs.queue.write_texture(wgpu::TexelCopyTextureInfo { texture: &t, mip_level: l as u32, origin: Default::default(), aspect: Default::default() }, img.as_raw(), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
         }
         t.create_view(&Default::default())
     }
@@ -172,6 +256,7 @@ impl View {
     pub fn clear(&mut self) {
         self.model.clear();
         self.points = None;
+        self.missing = false;
         self.stale = true;
     }
     pub fn redraw(&mut self) {
@@ -180,24 +265,30 @@ impl View {
     pub fn empty(&self) -> bool {
         self.model.is_empty() && self.points.is_none()
     }
-    pub fn show_scan(&mut self, s: &Scan) {
+    /// What `ready` needs to know of the card: the widest picture and the largest piece of
+    /// memory it takes.
+    pub fn room(&self) -> Room {
+        let l = self.rs.device.limits();
+        Room { picture: l.max_texture_dimension_2d, piece: l.max_buffer_size.min(PIECE) }
+    }
+    pub fn show_scan(&mut self, s: &Scan, r: Ready) {
         self.clear();
-        let n = normals(&s.solid);
-        let drawn = if let Some(w) = &s.wrapped {
-            let m = Mesh { pos: w.pos.clone(), col: vec![], tri: w.tri.clone() };
-            // Corners that lie on a seam share one direction, or the seam would show.
-            let mut at = std::collections::HashMap::new();
-            for (p, n) in s.solid.pos.iter().zip(&n) {
-                at.insert(p.map(f32::to_bits), *n);
-            }
-            let own = normals(&m);
-            let c: Vec<Corner> = (0..m.pos.len()).map(|i| Corner { pos: m.pos[i], nrm: at.get(&m.pos[i].map(f32::to_bits)).copied().unwrap_or(own[i]), col: [255; 4], uv: w.uv[i] }).collect();
-            self.upload(&c, Some(&m.tri), self.skin(&self.picture(&w.picture)))
-        } else {
-            let c: Vec<Corner> = s.solid.pos.iter().zip(&n).zip(&s.solid.col).map(|((p, n), c)| Corner { pos: *p, nrm: *n, col: [c[0], c[1], c[2], 255], uv: [0.0; 2] }).collect();
-            self.upload(&c, Some(&s.solid.tri), self.skin(&self.white))
+        let made = |v: &View| {
+            let skin = match &r.picture {
+                Some(p) => v.picture(p),
+                None => v.white.clone(),
+            };
+            r.pieces.iter().map(|(c, t)| v.upload(c, Some(t), v.skin(&skin))).collect::<Vec<_>>()
         };
-        self.model.extend(drawn);
+        let (made, bad) = caught(&self.rs.device, || made(self));
+        let all = made.len();
+        self.model = made.into_iter().flatten().collect();
+        let bytes: usize = r.pieces.iter().map(|(c, t)| size_of_val(&c[..]) + size_of_val(&t[..])).sum();
+        log::note(format!("3D view: {} triangles in {all} pieces, {} MB", s.solid.tri.len(), bytes >> 20));
+        self.missing = self.model.len() < all || bad.is_some() || all == 0;
+        if self.missing {
+            log::note(format!("3D VIEW: only {} of {all} pieces fit on the graphics card. {}", self.model.len(), bad.unwrap_or_default()));
+        }
         self.edits(s);
         let (lo, hi) = s.turned();
         self.frame(lo, hi);
@@ -410,5 +501,24 @@ impl Drop for View {
         if let Some(t) = &self.target {
             self.rs.renderer.write().free_texture(&t.id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_mesh_is_cut_into_pieces_that_make_it_whole_again() {
+        // A sheet of 100 by 100 squares.
+        let n = 101u32;
+        let tri: Vec<[u32; 3]> = (0..100 * 100).flat_map(|i| { let a = i / 100 * n + i % 100; [[a, a + 1, a + n], [a + 1, a + n + 1, a + n]] }).collect();
+        let corner = |i: usize| Corner { pos: [i as f32, 0.0, 0.0], nrm: [0.0; 3], col: [0; 4], uv: [0.0; 2] };
+        let most = 36 * 1000;
+        let p = cut((n * n) as usize, &tri, corner, most);
+        assert!(p.len() > 5, "{}", p.len());
+        assert!(p.iter().all(|(c, t)| size_of_val(&c[..]) as u64 <= most && size_of_val(&t[..]) as u64 <= most));
+        let back: Vec<[u32; 3]> = p.iter().flat_map(|(c, t)| t.iter().map(|t| t.map(|i| c[i as usize].pos[0] as u32))).collect();
+        assert_eq!(back, tri);
     }
 }

@@ -3,6 +3,7 @@
 //! Set ROUNDABOUT_TEST_PHOTOS to a folder of photos (and ROUNDABOUT_TEST_VIDEO to a clip) to
 //! run it; without them only the empty screens are checked.
 use egui_kittest::{kittest::Queryable, Harness};
+use eframe::egui;
 use roundabout::ui::{App, Screen};
 use std::time::{Duration, Instant};
 
@@ -37,6 +38,53 @@ fn the_way_from_photos_to_a_model() {
     shot(&mut h, "1-about");
     h.get_by_label("Close").click();
     h.run_steps(3);
+    h.get_by_label("Settings").hover();
+    h.run_steps(8);
+    shot(&mut h, "1-hover");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Settings").click();
+    h.run_steps(3);
+    shot(&mut h, "1-settings");
+    h.get_by_label("On the left").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Show the log").click();
+    h.run_steps(2);
+    h.get_by_label("Dark").click();
+    h.run_steps(2);
+    h.get_by_label("Done").click();
+    h.run_steps(3);
+    let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("settings.json")).unwrap()).unwrap();
+    assert_eq!((kept["side"].as_str(), kept["log"].as_bool(), kept["theme"].as_str()), (Some("left"), Some(true), Some("dark")));
+    until(&mut h, 20, "pictures of the examples", |a| a.covers.len() == 6);
+    shot(&mut h, "1-dark-log");
+    h.get_by_label("Load the example Stone hound").click();
+    h.run_steps(2);
+    assert_eq!((h.state().screen, h.state().items.len()), (Screen::Setup, 65));
+    until(&mut h, 120, "the example's photos", |a| a.items.iter().all(|i| i.picture.is_some()));
+    h.get_by_label("Look at 002.jpg").click();
+    until(&mut h, 30, "a large photo", |a| a.looking.as_ref().is_some_and(|l| l.pictures.len() == 3 && l.pictures.values().all(|p| p.is_some())));
+    shot(&mut h, "2-photo-large");
+    for (key, at) in [(egui::Key::ArrowRight, 2), (egui::Key::ArrowLeft, 1), (egui::Key::ArrowLeft, 0), (egui::Key::ArrowLeft, 0), (egui::Key::End, 64)] {
+        h.key_press(key);
+        h.run_steps(2);
+        assert_eq!(h.state().looking.as_ref().unwrap().at, at);
+    }
+    h.key_press(egui::Key::Space);
+    h.run_steps(2);
+    assert!(!h.state().items[64].use_it);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().looking.is_none());
+    let was = h.state().items[0].use_it;
+    h.get_by_label("Use 001.jpg").click();
+    h.run_steps(2);
+    assert!(h.state().items[0].use_it != was && h.state().looking.is_none());
+    shot(&mut h, "2-left-dark");
+    h.get_by_label("Roundabout").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Hide the log").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Use light colors").click();
+    h.run_steps(2);
 
     let Some(photos) = std::env::var_os("ROUNDABOUT_TEST_PHOTOS") else { return };
     h.state_mut().add(vec![photos.into()]);
@@ -68,6 +116,8 @@ fn the_way_from_photos_to_a_model() {
     h.get_by_label("Basic").click();
     h.run_steps(2);
 
+    h.state_mut().prefs.log = true;
+    h.run_steps(3);
     h.get_by_label("Create model").click();
     h.run_steps(2);
     assert_eq!(h.state().screen, Screen::Building);
@@ -107,4 +157,34 @@ fn the_way_from_photos_to_a_model() {
         shot(&mut h, "10-video");
     }
     let _ = std::fs::remove_dir_all(data);
+}
+
+/// An Extra model once stayed hidden: it was larger than one piece of memory on the card.
+#[test]
+fn a_model_too_large_for_one_piece_of_memory_shows() {
+    use roundabout_engine::{library::Entry, model::{Edits, Facts, Scan}, paint::Wrapped, solid::Mesh};
+    // A ball of 8.4 million triangles, with a corner of its own for every other one of them.
+    let (w, h) = (2900u32, 1450u32);
+    let at = |x: u32, y: u32| { let (a, b) = (x as f32 / w as f32 * std::f32::consts::TAU, y as f32 / h as f32 * std::f32::consts::PI); [b.sin() * a.cos(), b.sin() * a.sin(), 1.0 - b.cos()] };
+    let pos: Vec<[f32; 3]> = (0..=h).flat_map(|y| (0..=w).map(move |x| at(x, y))).collect();
+    let n = w + 1;
+    let tri: Vec<[u32; 3]> = (0..h).flat_map(|y| (0..w).flat_map(move |x| { let a = y * n + x; [[a, a + 1, a + n], [a + 1, a + n + 1, a + n]] })).collect();
+    let mut wrapped = Wrapped { pos: pos.clone(), uv: vec![[0.5; 2]; pos.len()], tri: tri.clone(), picture: std::sync::Arc::new(image::RgbImage::from_pixel(8, 8, image::Rgb([200, 30, 30]))) };
+    for t in wrapped.tri.iter_mut().step_by(2) {
+        wrapped.pos.push(wrapped.pos[t[0] as usize]);
+        wrapped.uv.push([0.5; 2]);
+        t[0] = wrapped.pos.len() as u32 - 1;
+    }
+    assert!(wrapped.pos.len() * 36 > 256 << 20);
+    let scan = Scan { solid: Mesh { col: vec![[200, 30, 30]; pos.len()], pos, tri }, wrapped: Some(wrapped), eyes: vec![], facts: Facts::default(), edits: Edits::default() };
+    let entry = Entry { id: "large".into(), name: "Large".into(), made: 0, inputs: vec![], settings: Default::default(), sorted: Default::default(), facts: Facts::default(), edits: Edits::default(), eyes: vec![] };
+    let mut h = window(vec![]);
+    h.run_steps(2);
+    let ready = roundabout::ui::view3d::ready(&scan, h.state().room());
+    h.state_mut().show(entry, scan, ready);
+    h.run_steps(2);
+    let img = h.render().unwrap();
+    let c = img.get_pixel(410, 410);
+    assert!(c[0] > 100 && c[1] < 80, "the ball is not there: {c:?}");
+    assert!(!h.state().view.as_ref().unwrap().missing);
 }

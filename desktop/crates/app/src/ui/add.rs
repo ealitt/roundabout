@@ -1,5 +1,6 @@
 //! The first screen: bring something in, or go back to an earlier scan.
 use super::{theme, App, Msg};
+use crate::examples;
 use eframe::egui::{self, vec2, RichText, Sense, Stroke, Ui};
 
 pub fn ask_files(app: &App, video: bool) {
@@ -38,16 +39,16 @@ impl App {
                             ui.vertical_centered(|ui| {
                                 theme::heading(ui, "Drop photos or a video here");
                                 ui.add_space(4.0);
-                                let gap = ((ui.available_width() - 464.0) / 2.0).max(0.0);
+                                let gap = ((ui.available_width() - 540.0) / 2.0).max(0.0);
                                 ui.horizontal(|ui| {
                                     ui.add_space(gap);
-                                    if theme::main_button(ui, "Choose photos", false, true).clicked() {
+                                    if theme::big(ui, "photo", "Choose photos", true).clicked() {
                                         ask_files(self, false);
                                     }
-                                    if ui.add(egui::Button::new("Choose a folder").min_size(vec2(0.0, 42.0))).clicked() {
+                                    if theme::big(ui, "folder", "Choose a folder", false).clicked() {
                                         ask_folder(self);
                                     }
-                                    if ui.add(egui::Button::new("Choose a video").min_size(vec2(0.0, 42.0))).clicked() {
+                                    if theme::big(ui, "video", "Choose a video", false).clicked() {
                                         ask_files(self, true);
                                     }
                                 });
@@ -56,16 +57,81 @@ impl App {
                             });
                         });
                         ui.add_space(24.0);
-                        if self.library.is_empty() {
-                            self.tips(ui);
-                        } else {
+                        if !self.library.is_empty() {
                             self.recent(ui);
+                            ui.add_space(24.0);
+                        }
+                        self.examples(ui);
+                        if self.library.is_empty() {
+                            ui.add_space(24.0);
+                            self.tips(ui);
                         }
                         ui.add_space(32.0);
                     });
                 });
             });
         });
+    }
+    fn examples(&mut self, ui: &mut Ui) {
+        let all = examples::all();
+        if all.is_empty() {
+            return;
+        }
+        let p = theme::paint(ui);
+        theme::heading(ui, "Try it with a real scan");
+        theme::soft(ui, "Pick one to load it, then press Create model.");
+        ui.add_space(4.0);
+        let across = ((ui.available_width() + 12.0) / 260.0).floor().max(2.0);
+        let w = (ui.available_width() + 12.0) / across - 12.5;
+        let tall = w * 0.62;
+        let mut go = None;
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
+            ui.horizontal_wrapped(|ui| {
+                for e in all {
+                    let (rect, r) = ui.allocate_exact_size(vec2(w, tall + 96.0), Sense::click());
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Load the example {}", e.name)));
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
+                    let hot = r.hovered() || r.has_focus();
+                    ui.painter().rect(rect, 10, if hot { p.hover } else { p.panel }, Stroke::new(if hot { 1.5 } else { 1.0 }, if hot { p.mat } else { p.line }), egui::StrokeKind::Inside);
+                    let pic = egui::Rect::from_min_size(rect.min + vec2(1.0, 1.0), vec2(w - 2.0, tall));
+                    match self.covers.get(&format!("example {}", e.id)) {
+                        Some(t) => {
+                            let s = t.resolution_vec2();
+                            let k = (pic.width() / s.x).max(pic.height() / s.y);
+                            let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), vec2(pic.width() / (s.x * k), pic.height() / (s.y * k)));
+                            egui::Image::new((t.id(), pic.size())).uv(uv).corner_radius(9).paint_at(ui, pic);
+                        }
+                        None => {
+                            ui.painter().rect_filled(pic, 9, p.stage);
+                        }
+                    }
+                    let mut y = tall + 8.0;
+                    for (t, size, heavy, rows) in [(e.name.clone(), 14.5, true, 1), (e.about().to_string(), 12.5, false, 2), (format!("By {}. {}", e.credit.by, e.credit.license), 11.5, false, 1)] {
+                        let font = if heavy { egui::FontId::new(size, theme::strong()) } else { egui::FontId::proportional(size) };
+                        let mut job = egui::text::LayoutJob::simple(t, font, if heavy { p.ink } else { p.soft }, w - 20.0);
+                        job.wrap.max_rows = rows;
+                        let g = ui.painter().layout_job(job);
+                        let h = g.size().y;
+                        ui.painter().galley(rect.min + vec2(10.0, y), g, p.ink);
+                        y += h + 3.0;
+                    }
+                    let c = &e.credit;
+                    let r = r.on_hover_text(format!("{} by {}. {}. {}.\n{}", c.title, c.by, c.license, c.changes, c.source)).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if r.clicked() {
+                        go = Some(e);
+                    }
+                }
+            });
+        });
+        if let Some(e) = go {
+            match e.files() {
+                Ok(f) => self.add(f),
+                Err(e) => self.sorry("This example could not be opened", super::in_words(&e)),
+            }
+        }
     }
     fn tips(&mut self, ui: &mut Ui) {
         theme::heading(ui, "Photos that work");
@@ -80,7 +146,7 @@ impl App {
         theme::heading(ui, "Your scans");
         let p = theme::paint(ui);
         let across = ((ui.available_width() + 12.0) / 180.0).floor().max(2.0);
-        let w = (ui.available_width() + 12.0) / across - 12.0;
+        let w = (ui.available_width() + 12.0) / across - 12.5;
         let mut open = None;
         let mut delete = None;
         ui.scope(|ui| {
@@ -93,7 +159,7 @@ impl App {
                         continue;
                     }
                     let hot = r.hovered() || r.has_focus();
-                    ui.painter().rect(rect, 10, p.panel, Stroke::new(if hot { 1.5 } else { 1.0 }, if hot { p.mat } else { p.line }), egui::StrokeKind::Inside);
+                    ui.painter().rect(rect, 10, if hot { p.hover } else { p.panel }, Stroke::new(if hot { 1.5 } else { 1.0 }, if hot { p.mat } else { p.line }), egui::StrokeKind::Inside);
                     let pic = egui::Rect::from_min_size(rect.min + vec2(1.0, 1.0), vec2(w - 2.0, w - 2.0));
                     match self.covers.get(&e.id) {
                         Some(t) => egui::Image::new((t.id(), pic.size())).corner_radius(9).paint_at(ui, pic),

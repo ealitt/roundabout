@@ -5,7 +5,7 @@ name: Desktop app
 on:
   push:
     branches: [main]
-    paths: ['desktop/**', '!desktop/**.md', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'shared/**', '!desktop/**.md', '.github/workflows/desktop.yml']
   workflow_dispatch:
     inputs:
       release:
@@ -171,6 +171,23 @@ jobs:
           else
             cargo build --release --bins
           fi
+      - name: How long each step takes on Apple silicon
+        if: inputs.apple_silicon
+        env:
+          ROUNDABOUT_DATA: ${{ github.workspace }}/timing
+          RUSTFLAGS: -C target-cpu=apple-m1
+        run: |
+          cargo build --release --bin roundabout-cli --target aarch64-apple-darwin
+          for q in medium high; do
+            target/aarch64-apple-darwin/release/roundabout-cli build ../public/examples/hound --quality $q --name $q
+          done
+          python - <<'E'
+          import glob, json, os
+          for f in sorted(glob.glob(os.environ['ROUNDABOUT_DATA'] + '/scans/*/scan.json')):
+              f = json.load(open(f))['facts']
+              print(f['quality'], f['device'], round(f['seconds']), 's', f['triangles'], 'triangles', 'closed' if f['closed'] else 'open')
+              for k, t in f['spent']: print('   ', k, round(t, 1))
+          E
       - name: What this computer has
         run: cargo run --profile quick --bin roundabout-cli -- cards
       - uses: actions/upload-artifact@v4

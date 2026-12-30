@@ -9,7 +9,7 @@ use roundabout_engine::library::{self, Entry};
 use roundabout_engine::model::Scan;
 use roundabout_engine::pipeline::{overall, Settings, STEPS};
 use roundabout_engine::segment::Hint;
-use roundabout_engine::{export, ffmpeg, gpu, models, picture, quality, sharp};
+use roundabout_engine::{export, ffmpeg, gpu, log, models, picture, quality, sharp};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -39,6 +39,7 @@ struct Server {
 }
 
 pub fn serve() -> Result<()> {
+    log::open("Roundabout for agents", log::path().with_file_name(log::AGENTS));
     work::sweep();
     let mut s = Server::default();
     let stdout = std::io::stdout();
@@ -78,6 +79,8 @@ fn tools() -> Value {
     json!([
         tool("read_guide", "How to get a good model with these tools. Read it once before the first build.", vec![], &[], true, false),
         tool("check_computer", "Graphics cards, FFmpeg, and which cut-out models are ready.", vec![], &[], true, false),
+        tool("list_examples", "Example photos and one video that come with the app, with their paths and credits. Good for a first try. A model built from one needs the same credit.", vec![], &[], true, false),
+        tool("read_log", "What was done, line by line: steps, times, memory, and anything the graphics card complained about. Read it when a build fails or looks wrong.", vec![("of".into(), json!({"type": "string", "enum": ["agent", "window"], "default": "agent", "description": "This server's own log, or that of the person's window"})), ("lines".into(), json!({"type": "integer", "minimum": 1, "maximum": 1000, "default": 100, "description": "The last so many"}))], &[], true, false),
         tool("list_controls", "Quality levels and every advanced control, with its range and its value at each level.", vec![], &[], true, false),
         tool("check_media", "Looks at photos, folders or videos before a build: how many, how sharp, what the filter would leave out.", vec![("paths".into(), json!({"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Full paths of photos, folders or videos"})), text("trim", "Seconds of a video to use, like 3-42.5")], &["paths"], true, false),
         tool("start_build", "Starts building a model and returns at once. Follow it with wait_for_build.", vec![
@@ -169,6 +172,17 @@ impl Server {
                 "scans_on_disk_mb": library::size() / 1_000_000,
                 "note": "SAM 3 comes with Meta's own license. Only the person can accept it, in the app or with: roundabout-cli models get sam3",
             })),
+            "list_examples" => Out::Json(json!({"examples": cli::examples()?})),
+            "read_log" => {
+                let most = a.get("lines").and_then(Value::as_u64).unwrap_or(100).clamp(1, 1000) as usize;
+                Out::Text(if word("of") == Some("window") {
+                    let t = std::fs::read_to_string(log::path()).context("The window has not been opened on this computer yet")?;
+                    let all: Vec<&str> = t.lines().collect();
+                    all[all.len().saturating_sub(most)..].join("\n")
+                } else {
+                    log::tail(most).join("\n")
+                })
+            }
             "list_controls" => Out::Json(cli::levers()),
             "check_media" => Out::Json(check(&paths(a)?, word("trim"))?),
             "start_build" => {

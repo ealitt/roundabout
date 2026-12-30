@@ -153,11 +153,19 @@ impl Gpu {
         }))?;
         let gone = Arc::new(AtomicBool::new(false));
         let g = gone.clone();
-        device.set_device_lost_callback(move |_, _| g.store(true, Ordering::Relaxed));
+        device.set_device_lost_callback(move |why, text| {
+            // The app lets go of a card itself when it ends.
+            if why != wgpu::DeviceLostReason::Destroyed {
+                crate::log::note(format!("GRAPHICS CARD LOST: {why:?} {text}"));
+            }
+            g.store(true, Ordering::Relaxed)
+        });
         // Errors are read where they happen; one that slips through must not end the app.
-        device.on_uncaptured_error(Arc::new(|e| eprintln!("graphics card: {e}")));
+        device.on_uncaptured_error(Arc::new(|e| crate::log::note(format!("GRAPHICS CARD: {e}"))));
+        let i = a.get_info();
+        crate::log::note(format!("graphics card: {} through {:?}, {} {}, pieces of {} MB at most", i.name, i.backend, i.driver, i.driver_info, want.max_buffer_size >> 20));
         Ok(Gpu {
-            info: a.get_info(),
+            info: i,
             limits: device.limits(),
             device,
             queue,
@@ -214,6 +222,7 @@ impl Gpu {
             });
             let made = done.recv_timeout(COMPILE).ok();
             if made.is_none() {
+                crate::log::note("GRAPHICS CARD: its driver took too long over a shader, so the processor goes on");
                 self.gone.store(true, Ordering::Relaxed);
             }
             made
@@ -243,6 +252,7 @@ impl Gpu {
             Ok(_) if self.alive() => Ok(()),
             Ok(_) => Err(anyhow!("the graphics card went away")),
             Err(e) => {
+                crate::log::note(format!("GRAPHICS CARD: no answer after {} s, given up on", SILENT.as_secs()));
                 self.gone.store(true, Ordering::Relaxed);
                 Err(anyhow!("the graphics card stopped answering ({e:?})"))
             }
@@ -281,7 +291,10 @@ impl Gpu {
         let out = work();
         let bad = [pollster::block_on(valid.pop()), pollster::block_on(memory.pop())].into_iter().flatten().next();
         match bad {
-            Some(e) => Err(anyhow!("graphics card: {e}")),
+            Some(e) => {
+                crate::log::note(format!("GRAPHICS CARD: {e}"));
+                Err(anyhow!("graphics card: {e}"))
+            }
             None => out,
         }
     }

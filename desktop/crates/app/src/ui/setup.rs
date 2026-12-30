@@ -9,7 +9,7 @@ use serde_json::json;
 impl App {
     pub(super) fn setup_screen(&mut self, ui: &mut Ui) {
         let p = theme::paint(ui);
-        egui::Panel::right("setup").resizable(false).exact_size(380.0).frame(egui::Frame::new().fill(p.panel)).show(ui, |ui| {
+        self.side("setup").exact_size(380.0).frame(egui::Frame::new().fill(p.panel)).show(ui, |ui| {
             egui::Panel::bottom("go").show_separator_line(false).frame(egui::Frame::new().fill(p.panel).inner_margin(20)).show(ui, |ui| {
                 let missing = self.missing();
                 if theme::main_button(ui, "Create model", true, missing.is_none()).clicked() {
@@ -161,7 +161,7 @@ impl App {
             self.settings.own.clear();
         }
     }
-    fn card_choice(&mut self, ui: &mut Ui) {
+    pub(super) fn card_choice(&mut self, ui: &mut Ui) {
         if self.cards.is_empty() {
             self.cards = crate::work::choices();
         }
@@ -187,10 +187,10 @@ impl App {
             theme::heading(ui, &format!("{used} {word} will be used"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(12.0);
-                if ui.button("Add a video").clicked() {
+                if theme::with_icon(ui, "video", "Add a video").clicked() {
                     add::ask_files(self, true);
                 }
-                if ui.button("Add photos").clicked() {
+                if theme::with_icon(ui, "photo", "Add photos").clicked() {
                     add::ask_files(self, false);
                 }
             });
@@ -202,7 +202,7 @@ impl App {
             line = format!("{blurry} left out because they are far blurrier than the rest. ");
         }
         if videos < all {
-            line += "Click a photo to leave it out or bring it back.";
+            line += "Click a photo to see it large. Its tick leaves it out or brings it back.";
         }
         if used - videos.min(used) > most {
             line += &format!(" This quality uses {most} of them, evenly spread.");
@@ -212,6 +212,7 @@ impl App {
         }
         ui.add_space(4.0);
         let mut clicked = None;
+        let mut large = None;
         let mut moved = None;
         let mut picked = None;
         let mut gone = None;
@@ -243,7 +244,7 @@ impl App {
                         continue;
                     }
                     let name = it.input.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, it.use_it, &name));
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Look at {name}")));
                     ui.painter().rect_filled(rect, 6, p.stage);
                     if let Some(t) = &it.picture {
                         let s = t.resolution_vec2();
@@ -261,9 +262,12 @@ impl App {
                     if r.hovered() || r.has_focus() {
                         ui.painter().rect_stroke(rect, 6, Stroke::new(2.0, p.mat), StrokeKind::Inside);
                     }
-                    let r = r.on_hover_text(it.bad.clone().unwrap_or(name));
-                    if r.clicked() && it.bad.is_none() {
+                    if it.bad.is_none() && tick(ui, Rect::from_min_size(rect.right_top() + vec2(-32.0, 4.0), vec2(28.0, 28.0)), it.use_it, &name) {
                         clicked = Some(i);
+                    }
+                    let r = r.on_hover_text(it.bad.clone().unwrap_or(name));
+                    if r.clicked() {
+                        large = Some(i);
                     }
                     r.context_menu(|ui| {
                         if ui.button("Click on the object here").clicked() {
@@ -277,6 +281,9 @@ impl App {
         });
         if let Some(i) = clicked {
             self.items[i].use_it = !self.items[i].use_it;
+        }
+        if let Some(i) = large {
+            self.look_at(i);
         }
         if let Some(i) = moved {
             self.moment(i);
@@ -347,6 +354,20 @@ impl App {
             self.outline();
         }
     }
+}
+
+/// The round tick on a photo. → it was pressed
+fn tick(ui: &mut Ui, rect: Rect, on: bool, name: &str) -> bool {
+    let p = theme::paint(ui);
+    let r = ui.interact(rect, ui.scope_id().with(("tick", name)), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("Use {name}")));
+    let hot = r.hovered() || r.has_focus();
+    let (fill, line) = if on { (p.mat, Color32::WHITE) } else { (Color32::from_black_alpha(if hot { 150 } else { 90 }), Color32::WHITE) };
+    ui.painter().circle(rect.center(), if hot { 12.5 } else { 11.0 }, fill, Stroke::new(1.8, line));
+    if on || hot {
+        super::icons::draw(ui.painter(), rect.shrink(6.5), "check", if on { p.mat_ink } else { Color32::from_white_alpha(170) });
+    }
+    r.on_hover_text(if on { "Leave it out" } else { "Use it" }).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// A clip: the moment shown, the part to use, and which moments the filter would keep.

@@ -10,6 +10,7 @@ pub mod fuse;
 pub mod gpu;
 pub mod job;
 pub mod library;
+pub mod log;
 pub mod matches;
 pub mod math;
 pub mod model;

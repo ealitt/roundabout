@@ -12,7 +12,7 @@ fn copy(s: &Scan) -> Scan {
 impl App {
     pub(super) fn model_screen(&mut self, ui: &mut Ui) {
         let p = theme::paint(ui);
-        egui::Panel::right("model").resizable(false).exact_size(360.0).frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 20, right: 8, top: 16, bottom: 0 })).show(ui, |ui| {
+        self.side("model").exact_size(360.0).frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 20, right: 8, top: 16, bottom: 0 })).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 14.0);
                 self.model_panel(ui);
@@ -26,14 +26,22 @@ impl App {
                 return;
             };
             let r = v.ui(ui, size, "3D model. Drag to turn it, scroll to come closer");
+            if v.missing {
+                let font = egui::FontId::proportional(15.0);
+                let g = ui.painter().layout("The graphics card has no room to show all of this model. The model itself is whole, and Export writes all of it.".into(), font, p.ink, 380.0);
+                let at = egui::Rect::from_center_size(r.rect.center(), g.size() + vec2(32.0, 24.0));
+                ui.painter().rect_filled(at, 8, p.panel);
+                ui.painter().galley(at.min + vec2(16.0, 12.0), g, p.ink);
+            }
             let corner = r.rect.left_top() + vec2(16.0, 16.0);
             egui::Area::new(egui::Id::unique("over")).fixed_pos(corner).order(egui::Order::Middle).show(ui.ctx(), |ui| {
                 ui.horizontal(|ui| {
-                    if ui.button(if v.shape_only { "Show color" } else { "Show shape only" }).clicked() {
+                    let (icon, word) = if v.shape_only { ("color", "Show color") } else { ("cube", "Show shape only") };
+                    if theme::with_icon(ui, icon, word).clicked() {
                         v.shape_only = !v.shape_only;
                         v.redraw();
                     }
-                    if ui.button(if v.turning { "Stop turning" } else { "Turn slowly" }).clicked() {
+                    if theme::with_icon(ui, if v.turning { "stop" } else { "turn" }, if v.turning { "Stop turning" } else { "Turn slowly" }).clicked() {
                         v.turning = !v.turning;
                     }
                 });
@@ -204,7 +212,7 @@ impl App {
             theme::choose(ui, &mut o.again, &names);
             theme::soft(ui, LEVELS.iter().find(|l| l.id == o.again).map_or("", |l| l.summary));
             ui.horizontal(|ui| {
-                if ui.button("Build").clicked() {
+                if theme::with_icon(ui, "cube", "Build").clicked() {
                     go = Some(Some(o.again.clone()));
                 }
                 if ui.button("Change photos or settings").clicked() {
@@ -217,6 +225,16 @@ impl App {
             return;
         }
         let Some(o) = &self.open else { return };
+        if let Some(e) = o.entry.inputs.first().and_then(|i| crate::examples::of(&i.path)) {
+            let c = &e.credit;
+            ui.add_space(10.0);
+            theme::heading(ui, "Photos");
+            theme::soft(ui, format!("{} by {}. {}. Keep this credit if you share the model.", c.title, c.by, c.changes));
+            ui.horizontal(|ui| {
+                ui.hyperlink_to(RichText::new("Source").small(), &c.source);
+                ui.hyperlink_to(RichText::new(&c.license).small(), &c.license_url);
+            });
+        }
         if advanced {
             ui.add_space(10.0);
             theme::heading(ui, "Details");
@@ -238,7 +256,7 @@ impl App {
             });
         }
         ui.add_space(12.0);
-        if theme::quiet(ui, "Delete this scan…").clicked() {
+        if theme::quiet_icon(ui, "trash", "Delete this scan…").clicked() {
             self.ask_delete = Some(o.entry.id.clone());
         }
     }

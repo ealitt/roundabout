@@ -20,6 +20,10 @@ Connect it:
 7. Ask the person for one measured length, then `edit_scan` with `length`. **Never guess a size.** Photos carry no scale.
 8. `export_scan`: `.3mf` for printing, `.obj` or `.glb` for color.
 
+To try it out, `list_examples` gives five sets of photos and a video that come with the app. When a
+build fails or looks wrong, `read_log` has every step, its time and what the graphics card said; `of:
+"window"` reads what the person's own window did.
+
 Tell the person: pictures placed, closed or not, size, triangles, time.
 
 ## Quality
