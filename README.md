@@ -20,6 +20,8 @@ scan of a chair. Who made them, and under which license: [CREDITS.md](public/exa
 Rust from the ground up. It is faster, takes larger sets, filters video frames, and can find the
 object from words with SAM 3, under Meta's own license. The web app doesn't use SAM 3.
 
+**Download it: https://github.com/ealitt/roundabout/releases/latest**
+
 ## Cut out the object
 
 A busy background, a plain object, or a top no photo saw? Under **Cut out the object**, choose

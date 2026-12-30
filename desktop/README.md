@@ -7,18 +7,19 @@ written in Rust. Everything runs on your computer, on its graphics card where th
 
 ## Get it
 
-Open the newest finished run of
-[Desktop app](https://github.com/ealitt/roundabout/actions/workflows/desktop.yml), signed in to
-GitHub, and download the one for your computer under Artifacts. Versions meant for everyone are
-under [Releases](https://github.com/ealitt/roundabout/releases).
+**[Download the newest version](https://github.com/ealitt/roundabout/releases/latest)** for Mac, Windows or
+Linux. No account is needed. That page also says what is new and what isn't tested yet. FFmpeg and SAM 2
+come with it.
 
-The Mac app runs on both Apple silicon and Intel, from macOS 13. FFmpeg and SAM 2 come with it.
+The app isn't signed with a paid developer account, so your computer warns you the first time:
 
-The apps aren't signed with a paid developer account, so the first start takes one more step:
+- **Mac:** open Roundabout and close the warning. Then open **System Settings > Privacy & Security**,
+  scroll down and press **Open Anyway**.
+- **Windows:** on the blue screen, press **More info**, then **Run anyway**.
+- **Linux:** unpack it and run `roundabout/roundabout`. Vulkan drivers make it faster.
 
-- **Mac:** open it once, then **System Settings > Privacy & Security > Open Anyway**.
-- **Windows:** **More info > Run anyway**.
-- **Linux:** unpack it and run `roundabout`. Needs a current desktop and Vulkan drivers for speed.
+If cutting out the object doesn't work on Windows, install Microsoft's
+[Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) first.
 
 ## Use it
 
