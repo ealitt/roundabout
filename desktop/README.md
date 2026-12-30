@@ -3,11 +3,16 @@
 Photos or a video of a small object in, a closed 3D model out. For Mac, Windows and Linux,
 written in Rust. Everything runs on your computer, on its graphics card where there is one.
 
+![The model screen on the desktop, with a stone hound scanned from 67 phone photos. Photos: Ascott Hound by Daniel Pett, CC BY 4.0](../docs/images/desktop.png)
+
 ## Get it
 
-Every push builds the apps: open the latest run of
-[Desktop app](https://github.com/ealitt/roundabout/actions/workflows/desktop.yml) and pick the
-one for your computer under Artifacts. FFmpeg and SAM 2 come with it.
+Download the one for your computer from [Releases](https://github.com/ealitt/roundabout/releases).
+The Mac app runs on both Apple silicon and Intel, from macOS 13. FFmpeg and SAM 2 come with it.
+
+Every push also builds the newest apps: open the latest run of
+[Desktop app](https://github.com/ealitt/roundabout/actions/workflows/desktop.yml), signed in to
+GitHub, and look under Artifacts.
 
 The apps aren't signed with a paid developer account, so the first start takes one more step:
 

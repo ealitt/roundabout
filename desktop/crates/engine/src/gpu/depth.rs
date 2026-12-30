@@ -105,10 +105,10 @@ impl<'a> Stack<'a> {
     /// One photo, from the coarsest size to the finest.
     pub fn measure(&self, levels: &[Vec<Flat>], task: &Task, plan: &Plan) -> Result<Raw> {
         let gpu = self.gpu;
-        let pipes = gpu.depth.get_or_init(|| Pipes {
+        let pipes = gpu.compiled(&gpu.depth, |gpu| Pipes {
             main: gpu.pipeline(&gpu.module(include_str!("../shaders/depth.wgsl")), "main"),
-            sampler: gpu.device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
-        });
+            sampler: gpu.device().create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
+        })?;
         let _seat = gpu.seat();
         gpu.guarded(|| {
             let slots = Slots::new(gpu, 2048);

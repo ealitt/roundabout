@@ -19,6 +19,21 @@ pub use wgpu;
 /// How long one job on the card may take.
 const JOB: f64 = 0.12;
 const SILENT: Duration = Duration::from_secs(20);
+const COMPILE: Duration = Duration::from_secs(40);
+
+
+pub struct Maker(wgpu::Device);
+impl Maker {
+    pub fn pipeline(&self, module: &wgpu::ShaderModule, entry: &str) -> wgpu::ComputePipeline {
+        self.0.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: None, module, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
+    }
+    pub fn module(&self, code: &str) -> wgpu::ShaderModule {
+        self.0.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(code.into()) })
+    }
+    pub fn device(&self) -> &wgpu::Device {
+        &self.0
+    }
+}
 
 pub struct Gpu {
     pub device: wgpu::Device,
@@ -30,9 +45,9 @@ pub struct Gpu {
     speed: Mutex<HashMap<&'static str, f64>>,
     pool: Pool,
     seats: (Mutex<usize>, Condvar),
-    sift: OnceLock<sift::Pipes>,
-    matcher: OnceLock<matcher::Pipes>,
-    depth: OnceLock<depth::Pipes>,
+    sift: OnceLock<Option<sift::Pipes>>,
+    matcher: OnceLock<Option<matcher::Pipes>>,
+    depth: OnceLock<Option<depth::Pipes>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -188,11 +203,23 @@ impl Gpu {
     pub fn uniform<T: bytemuck::Pod>(&self, v: &T) -> Buf<'_> {
         self.filled(bytemuck::bytes_of(v), wgpu::BufferUsages::UNIFORM)
     }
-    pub fn pipeline(&self, module: &wgpu::ShaderModule, entry: &str) -> wgpu::ComputePipeline {
-        self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: None, module, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
-    }
-    pub fn module(&self, code: &str) -> wgpu::ShaderModule {
-        self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(code.into()) })
+    /// The compiled shaders of one step, made at first use. Some drivers take minutes over a
+    /// long shader; by then the processor would have finished the work, so they are given up on.
+    pub fn compiled<'a, T: Send + 'static>(&self, slot: &'a OnceLock<Option<T>>, make: impl FnOnce(&Maker) -> T + Send + 'static) -> Result<&'a T> {
+        slot.get_or_init(|| {
+            let (tell, done) = mpsc::channel();
+            let maker = Maker(self.device.clone());
+            std::thread::spawn(move || {
+                let _ = tell.send(make(&maker));
+            });
+            let made = done.recv_timeout(COMPILE).ok();
+            if made.is_none() {
+                self.gone.store(true, Ordering::Relaxed);
+            }
+            made
+        })
+        .as_ref()
+        .ok_or_else(|| anyhow!("the graphics card's driver took too long over a shader"))
     }
     /// One pass of one shader.
     pub fn pass(&self, encoder: &mut wgpu::CommandEncoder, pipe: &wgpu::ComputePipeline, bind: &[(u32, wgpu::BindingResource)], groups: (u32, u32)) {

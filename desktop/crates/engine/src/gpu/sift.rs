@@ -54,11 +54,11 @@ pub fn fits(gpu: &Gpu, w: u32, h: u32) -> bool {
 
 /// → keypoints with their descriptors, strongest first, at most `most`.
 pub fn detect(gpu: &Gpu, img: &RgbImage, contrast: f32, most: usize) -> Result<Vec<Found>> {
-    let pipes = gpu.sift.get_or_init(|| {
+    let pipes = gpu.compiled(&gpu.sift, |gpu| {
         let m = gpu.module(include_str!("../shaders/sift.wgsl"));
         let p = |e| gpu.pipeline(&m, e);
         Pipes { gray: p("gray"), blur_x: p("blurX"), blur_y: p("blurY"), halve: p("halve"), find: p("find"), describe: p("describe") }
-    });
+    })?;
     let (width, height) = img.dimensions();
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     rgba.extend(img.as_raw().chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]));

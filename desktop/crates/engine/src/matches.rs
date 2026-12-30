@@ -283,6 +283,11 @@ mod tests {
         let own = compare(&a, &b, 0.8);
         assert!(own.len() >= 295 && own.iter().filter(|m| m[0] == m[1] * 2).count() >= 295, "{}", own.len());
         let Some(g) = Gpu::open(true) else { return };
+        // Windows' stand-in for a card takes four minutes to prepare this one, then never answers.
+        if g.info.device_type == crate::gpu::wgpu::DeviceType::Cpu && g.info.backend == crate::gpu::wgpu::Backend::Dx12 {
+            println!("skipped: no graphics card, only Windows' stand-in");
+            return;
+        }
         let all = vec![a, b, made_up(90, 4)];
         let l = Loaded::new(&g, &all).unwrap();
         let got = l.run(&[(0, 1), (1, 2), (0, 2)], 0.8).unwrap();

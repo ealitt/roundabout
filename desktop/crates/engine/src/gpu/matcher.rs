@@ -72,10 +72,10 @@ impl<'a> Loaded<'a> {
     /// The matches of each pair.
     pub fn run(&self, pairs: &[(usize, usize)], ratio: f32) -> Result<Vec<Vec<[u32; 2]>>> {
         let gpu = self.gpu;
-        let pipes = gpu.matcher.get_or_init(|| {
+        let pipes = gpu.compiled(&gpu.matcher, |gpu| {
             let m = gpu.module(include_str!("../shaders/match.wgsl"));
             Pipes { tile: gpu.pipeline(&m, "nn2Tile"), reduce: gpu.pipeline(&m, "colReduce") }
-        });
+        })?;
         // Records start where a binding may start.
         let up = |v: u64| v.div_ceil(256) * 256;
         let mut at = 0u64;
