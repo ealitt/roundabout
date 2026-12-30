@@ -7,11 +7,14 @@ on:
       tunings:
         description: ROUNDABOUT_TUNING of each build at Medium (none, full, guarded)
         default: none none
+      mac:
+        description: Which Mac (macos-15 often has none free)
+        default: macos-14
 permissions:
   contents: read
 jobs:
   time:
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 40
     defaults:
       run:
