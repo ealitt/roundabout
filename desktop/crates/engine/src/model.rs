@@ -68,9 +68,9 @@ pub struct Facts {
     pub guessed: f64,
 }
 impl Facts {
-    /// Said when a good part of the surface is only filled in.
+    /// Said when a good part of the surface is only a guess. With a cut-out, the outlines shape it.
     pub fn unseen(&self) -> Option<String> {
-        (self.guessed > 0.25 && !self.shell).then(|| format!("About {} in 10 parts of the surface are filled in, because no photo saw them well. Photos of the missing sides fix it.", (self.guessed * 10.0).round()))
+        (self.guessed > 0.25 && !self.shell && !self.report.cut).then(|| format!("About {} in 10 parts of the surface are filled in, because no photo saw them well. Photos of the missing sides fix it.", (self.guessed * 10.0).round()))
     }
 }
 /// What to tell someone whose photos show the object in two positions.
