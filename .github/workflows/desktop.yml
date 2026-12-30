@@ -252,7 +252,8 @@ jobs:
           "$d/roundabout-cli" cards
           "$d/roundabout-cli" examples
           test "$("$d/roundabout-cli" examples --json | python -c 'import json, sys; print(len(json.load(sys.stdin)))')" = 6
-          "$d/roundabout-cli" build "$(dirname "$(find "${d%/Contents/MacOS}" -name drone.mp4)")/drone.mp4" --cut auto --out smoke.3mf
+          "$d/roundabout-cli" build "$(dirname "$(find "${d%/Contents/MacOS}" -name drone.mp4)")/drone.mp4" --cut auto --out smoke.3mf || { cat smoke/log*.txt; exit 1; }
+          grep -hE "GRAPHICS|SAM" smoke/log*.txt || true
           test -s smoke.3mf
           if [ "$RUNNER_OS" = Windows ]; then
             # The uninstaller takes away what the installer put there.

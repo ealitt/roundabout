@@ -1,6 +1,6 @@
 //! Depth pictures on the graphics card. All photos sit in one stack of pictures there, so
 //! measuring one photo sends only a few numbers over.
-use super::{Gpu, Slots};
+use super::{Gpu, Slots, Stamps};
 use crate::depth::{relative, Plan, Raw, Task};
 use crate::views::Flat;
 use anyhow::{bail, Result};
@@ -77,8 +77,8 @@ impl<'a> Stack<'a> {
         if n > gpu.limits.max_texture_array_layers {
             bail!("more photos than the card can stack");
         }
-        let made = gpu.guarded(|| {
-            levels
+        let made = gpu.twice(|| gpu.guarded(|| {
+            let made = levels
                 .iter()
                 .map(|photos| {
                     let w = photos.iter().map(|p| p.w).max().unwrap() as u32;
@@ -111,8 +111,10 @@ impl<'a> Stack<'a> {
                     let view = t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
                     Ok((view, w, h))
                 })
-                .collect::<Result<Vec<_>>>()
-        })?;
+                .collect::<Result<Vec<_>>>()?;
+            gpu.settled()?;
+            Ok(made)
+        }))?;
         Ok(Stack { gpu, levels: made })
     }
 
@@ -127,7 +129,8 @@ impl<'a> Stack<'a> {
             sampler: gpu.device().create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
         })?;
         let _seat = gpu.seat();
-        gpu.guarded(|| {
+        gpu.twice(|| gpu.guarded(|| {
+            let stamps = Stamps::new(gpu);
             let slots = Slots::new(gpu, 2048);
             let mut e = gpu.encoder();
             let mut queued = 0.0;
@@ -191,12 +194,12 @@ impl<'a> Stack<'a> {
                     let per_row = tries * (w * 8) as f64 * sources.len() as f64 * plan.samples() as f64;
                     let mut row = 0;
                     while row < rows {
-                        let most = gpu.ration(kind, 2e8);
+                        let most = gpu.ration(kind, 5e7);
                         if queued >= most || queued + per_row > 1.3 * most {
                             if queued > 0.0 {
                                 slots.write();
                                 let begun = Instant::now();
-                                let t = gpu.queue.submit([std::mem::replace(&mut e, gpu.encoder()).finish()]);
+                                let t = gpu.hand_in(&mut e, &stamps);
                                 gpu.wait(Some(t))?;
                                 slots.reset();
                                 gpu.learn(kind, queued, begun);
@@ -230,7 +233,7 @@ impl<'a> Stack<'a> {
                 // What this level used must outlive the jobs it is in.
                 slots.write();
                 if li == last {
-                    let back = gpu.read(std::mem::replace(&mut e, gpu.encoder()), &[(&state, 0, n * 16), (&cost, 0, n * 4)])?;
+                    let back = gpu.read(std::mem::replace(&mut e, gpu.encoder()), &stamps, &[(&state, 0, n * 16), (&cost, 0, n * 4)])?;
                     let n = n as usize;
                     let f = |i: usize| f32::from_le_bytes(back[i * 4..i * 4 + 4].try_into().unwrap());
                     out = Some(Raw {
@@ -239,7 +242,7 @@ impl<'a> Stack<'a> {
                         cost: (0..n).map(|i| f(n * 4 + i)).collect(),
                     });
                 } else {
-                    let t = gpu.queue.submit([std::mem::replace(&mut e, gpu.encoder()).finish()]);
+                    let t = gpu.hand_in(&mut e, &stamps);
                     gpu.wait(Some(t))?;
                     slots.reset();
                     queued = 0.0;
@@ -247,7 +250,7 @@ impl<'a> Stack<'a> {
                 before = Some((state, w, h));
             }
             Ok(out.unwrap())
-        })
+        }))
     }
 }
 

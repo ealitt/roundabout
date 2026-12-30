@@ -277,11 +277,20 @@ impl Gpu {
             }
         }
     }
-    /// Runs the rest of `encoder`, then reads these parts of buffers back.
-    pub fn read(&self, mut encoder: wgpu::CommandEncoder, parts: &[(&wgpu::Buffer, u64, u64)]) -> Result<Vec<u8>> {
-        let total: u64 = parts.iter().map(|p| p.2).sum();
+    /// Hands in the encoder's work and starts a new one. `stamps` finds out whether it was done.
+    pub fn hand_in(&self, encoder: &mut wgpu::CommandEncoder, stamps: &Stamps) -> wgpu::SubmissionIndex {
+        stamps.stamp(encoder);
+        self.queue.submit([std::mem::replace(encoder, self.encoder()).finish()])
+    }
+    /// Runs the rest of `encoder`, then reads these parts of buffers back, if all of it and
+    /// all that `stamps` saw handed in before was done.
+    pub fn read(&self, mut encoder: wgpu::CommandEncoder, stamps: &Stamps, parts: &[(&wgpu::Buffer, u64, u64)]) -> Result<Vec<u8>> {
+        stamps.stamp(&mut encoder);
+        let marks = stamps.count.get().min(STAMPS) * 4;
+        let total: u64 = marks + parts.iter().map(|p| p.2).sum::<u64>();
         let back = self.buffer(total, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
-        let mut at = 0;
+        encoder.copy_buffer_to_buffer(&stamps.marks, 0, &back, 0, marks);
+        let mut at = marks;
         for (b, from, len) in parts {
             encoder.copy_buffer_to_buffer(b, *from, &back, at, *len);
             at += len;
@@ -295,9 +304,33 @@ impl Gpu {
         self.wait(Some(ticket))?;
         // Another thread's wait may be the one that calls back, so give it a moment.
         told.recv_timeout(SILENT).map_err(|_| anyhow!("the graphics card stopped answering"))??;
-        let out = slice.get_mapped_range()?.to_vec();
+        let mut out = slice.get_mapped_range()?.to_vec();
         back.unmap();
-        Ok(out)
+        let done = out.drain(..marks as usize).collect::<Vec<u8>>().chunks_exact(4).all(|m| m == stamps.number.to_le_bytes());
+        if done { Ok(out) } else { Err(anyhow!(Dropped)) }
+    }
+
+    /// Whether the card did what it was given so far, as when it was sent photos.
+    pub fn settled(&self) -> Result<()> {
+        self.read(self.encoder(), &Stamps::new(self), &[]).map(|_| ())
+    }
+
+    /// Tries once more, in smaller jobs, when the card dropped some of the work.
+    pub fn twice<T>(&self, work: impl Fn() -> Result<T>) -> Result<T> {
+        match work() {
+            Err(e) if e.is::<Dropped>() => {
+                crate::log::note("GRAPHICS CARD: it dropped a job without saying so. Trying again, in smaller ones");
+                self.speed.lock().unwrap().values_mut().for_each(|s| *s *= 0.25);
+                std::thread::sleep(Duration::from_secs(1));
+                work().inspect_err(|e| {
+                    if e.is::<Dropped>() {
+                        crate::log::note("GRAPHICS CARD: it dropped a job again, so the processor goes on");
+                        self.gone.store(true, Ordering::Relaxed);
+                    }
+                })
+            }
+            r => r,
+        }
     }
 
     /// Runs `work` and turns what the card complains about into an error.
@@ -328,6 +361,52 @@ impl Gpu {
         let s = all.entry(kind).or_insert(now);
         // Speeding up is taken on slowly, slowing down at once.
         *s = if now < *s { now } else { 0.6 * *s + 0.4 * now };
+    }
+}
+
+/// Work that the card was given and never did.
+#[derive(Debug)]
+struct Dropped;
+impl std::fmt::Display for Dropped {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "the graphics card dropped a job")
+    }
+}
+impl std::error::Error for Dropped {}
+
+/// Metal stops a job that takes too long or goes wrong, and may then ignore the ones after it.
+/// wgpu doesn't tell: the results are just empty. So every job ends by leaving a number
+/// behind, new for each piece of work, and `read` looks whether all of them are there.
+pub struct Stamps<'a> {
+    source: Buf<'a>,
+    marks: Buf<'a>,
+    number: u32,
+    count: std::cell::Cell<u64>,
+    #[cfg(test)]
+    pub forget: bool,
+}
+/// Past this many jobs, later ones write over earlier ones.
+const STAMPS: u64 = 4096;
+impl<'a> Stamps<'a> {
+    pub fn new(gpu: &'a Gpu) -> Self {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        Stamps {
+            source: gpu.filled(&number.to_le_bytes(), wgpu::BufferUsages::COPY_SRC),
+            marks: gpu.buffer(STAMPS * 4, wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST),
+            number,
+            count: Default::default(),
+            #[cfg(test)]
+            forget: false,
+        }
+    }
+    fn stamp(&self, encoder: &mut wgpu::CommandEncoder) {
+        let k = self.count.replace(self.count.get() + 1);
+        #[cfg(test)]
+        if self.forget && k == 0 {
+            return;
+        }
+        encoder.copy_buffer_to_buffer(&self.source, 0, &self.marks, k % STAMPS * 4, 4);
     }
 }
 
@@ -419,5 +498,31 @@ impl Gpu {
     /// Lets go of the spare buffers, between steps that need different ones.
     pub fn tidy(&self) {
         self.pool.free.lock().unwrap().clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dropped_job_is_noticed_and_tried_again() {
+        let Some(g) = Gpu::open(true) else { return };
+        let tries = std::cell::Cell::new(0);
+        let work = |bad: u32| {
+            tries.set(tries.get() + 1);
+            let mut stamps = Stamps::new(&g);
+            stamps.forget = tries.get() <= bad;
+            let b = g.filled(&[7; 16], wgpu::BufferUsages::COPY_SRC);
+            let mut e = g.encoder();
+            g.hand_in(&mut e, &stamps);
+            g.read(e, &stamps, &[(&b, 0, 16)])
+        };
+        assert_eq!(g.twice(|| work(0)).unwrap(), [7; 16]);
+        tries.set(0);
+        assert_eq!(g.twice(|| work(1)).unwrap(), [7; 16]);
+        assert_eq!((tries.get(), g.alive()), (2, true));
+        tries.set(0);
+        assert!(g.twice(|| work(2)).is_err() && !g.alive());
     }
 }

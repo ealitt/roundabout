@@ -1,5 +1,5 @@
 //! Keypoints on the graphics card: the same steps and numbers as the processor's.
-use super::{Gpu, Slots};
+use super::{Gpu, Slots, Stamps};
 use crate::features::{root, Found};
 use anyhow::{bail, Result};
 use image::RgbImage;
@@ -63,7 +63,8 @@ pub fn detect(gpu: &Gpu, img: &RgbImage, contrast: f32, most: usize) -> Result<V
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     rgba.extend(img.as_raw().chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]));
     let _seat = gpu.seat();
-    gpu.guarded(|| {
+    gpu.twice(|| gpu.guarded(|| {
+        let stamps = Stamps::new(gpu);
         let step = 2f32.powf(1.0 / 3.0);
         let kernels: Vec<(u32, super::Buf)> = std::iter::once(SIGMA)
             .chain((1..6).map(|i| SIGMA * step.powi(i - 1) * (step * step - 1.0).sqrt()))
@@ -71,7 +72,6 @@ pub fn detect(gpu: &Gpu, img: &RgbImage, contrast: f32, most: usize) -> Result<V
             .map(|k| (k.len() as u32 - 1, gpu.filled(bytemuck::cast_slice(&k), U::STORAGE)))
             .collect();
         let photo = gpu.filled(&rgba, U::STORAGE);
-        drop(rgba);
         let list_len = 16 + 32 * MAX_FOUND;
         let found = gpu.buffer(list_len, U::STORAGE | U::COPY_SRC | U::COPY_DST);
         let half = gpu.buffer(width as u64 * height as u64 * 4, U::STORAGE);
@@ -111,7 +111,7 @@ pub fn detect(gpu: &Gpu, img: &RgbImage, contrast: f32, most: usize) -> Result<V
             (w, h) = (w / 2, h / 2);
         }
         slots.write();
-        let back = gpu.read(e, &[(&found, 0, list_len)])?;
+        let back = gpu.read(e, &stamps, &[(&found, 0, list_len)])?;
         let count = u32::from_le_bytes(back[..4].try_into().unwrap()) as usize;
         if count as u64 > MAX_FOUND {
             bail!("more keypoints than fit"); // the processor has no such limit
@@ -150,7 +150,7 @@ pub fn detect(gpu: &Gpu, img: &RgbImage, contrast: f32, most: usize) -> Result<V
             a = b;
         }
         slots.write();
-        let back = gpu.read(e, &[(&described, 0, bytes)])?;
+        let back = gpu.read(e, &stamps, &[(&described, 0, bytes)])?;
         let mut out: Vec<Found> = points.iter().map(|p| Found { x: p.at[0], y: p.at[1], size: p.size, strength: p.contrast, d: [0; 128] }).collect();
         let mut d = [0f32; 129];
         for (k, i) in order.iter().enumerate() {
@@ -158,7 +158,7 @@ pub fn detect(gpu: &Gpu, img: &RgbImage, contrast: f32, most: usize) -> Result<V
             out[*i].d = root(&d[1..]);
         }
         Ok(out)
-    })
+    }))
 }
 
 struct Pick {

@@ -1,6 +1,6 @@
 //! Which descriptors of two photos are nearest to each other, on the graphics card. Many
 //! pairs go out in one job, sized by how fast the card has been so far.
-use super::{Buf, Gpu, Slots};
+use super::{Buf, Gpu, Slots, Stamps};
 use crate::matches::{choose, Nearest};
 use anyhow::Result;
 use std::time::Instant;
@@ -34,8 +34,8 @@ pub struct Loaded<'a> {
 }
 impl<'a> Loaded<'a> {
     pub fn new(gpu: &'a Gpu, all: &'a [Vec<[u8; 128]>]) -> Result<Self> {
-        let sides = gpu.guarded(|| {
-            Ok(all
+        let sides = gpu.twice(|| gpu.guarded(|| {
+            let sides = all
                 .iter()
                 .map(|d| {
                     (!d.is_empty()).then(|| {
@@ -43,14 +43,16 @@ impl<'a> Loaded<'a> {
                         (gpu.filled(bytemuck::cast_slice(d), U::STORAGE), gpu.filled(bytemuck::cast_slice(&norms), U::STORAGE))
                     })
                 })
-                .collect())
-        })?;
+                .collect();
+            gpu.settled()?;
+            Ok(sides)
+        }))?;
         Ok(Loaded { gpu, sides, all })
     }
 
     /// Splits the pairs into jobs. Each is a run of pairs for `run`.
     pub fn jobs(&self, pairs: &[(usize, usize)]) -> Vec<std::ops::Range<usize>> {
-        let most = self.gpu.ration("match", 2e9);
+        let most = self.gpu.ration("match", 5e8);
         let mut out = vec![];
         let (mut from, mut work, mut rows) = (0, 0.0, 0);
         for (k, (a, b)) in pairs.iter().enumerate() {
@@ -90,10 +92,11 @@ impl<'a> Loaded<'a> {
             work += (na * nb * 128) as f64;
         }
         let _seat = gpu.seat();
-        gpu.guarded(|| {
+        gpu.twice(|| gpu.guarded(|| {
+            let stamps = Stamps::new(gpu);
             // One pair can be too much for one job by itself, and its columns too much for
             // one buffer; then its rows go in turns.
-            let most = gpu.ration("match", 2e9);
+            let most = gpu.ration("match", 5e8);
             let partial = widest.min(gpu.most()).min(256 << 20);
             let part = gpu.buffer(partial, U::STORAGE);
             let rows = gpu.buffer(at.max(256), U::STORAGE | U::COPY_SRC);
@@ -111,7 +114,7 @@ impl<'a> Loaded<'a> {
                     let n = step.min(all - block);
                     if queued > 0.0 && queued + (n * 64 * nb * 128) as f64 > most {
                         slots.write();
-                        gpu.queue.submit([std::mem::replace(&mut e, gpu.encoder()).finish()]);
+                        gpu.hand_in(&mut e, &stamps);
                         queued = 0.0;
                     }
                     queued += (n * 64 * nb * 128) as f64;
@@ -137,7 +140,7 @@ impl<'a> Loaded<'a> {
                 }
             }
             slots.write();
-            let back = gpu.read(e, &[(&rows, 0, at.max(256))])?;
+            let back = gpu.read(e, &stamps, &[(&rows, 0, at.max(256))])?;
             gpu.learn("match", work, begun);
             let read = |from: u64, n: usize, norms: &[[u8; 128]]| -> Nearest {
                 let r: &[u8] = &back[from as usize..from as usize + n * 16];
@@ -160,6 +163,6 @@ impl<'a> Loaded<'a> {
                     choose(&read(*row_at, na, &self.all[*a]), &read(*col_at, nb, &self.all[*b]), ratio)
                 })
                 .collect())
-        })
+        }))
     }
 }
