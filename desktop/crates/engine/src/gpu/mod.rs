@@ -22,7 +22,7 @@ const SILENT: Duration = Duration::from_secs(20);
 const COMPILE: Duration = Duration::from_secs(40);
 
 
-/// For comparing: ROUNDABOUT_TUNING=guarded,full turns single improvements off.
+/// For comparing: ROUNDABOUT_TUNING=guarded,full,bytes turns single improvements off.
 fn tuning(word: &str) -> bool {
     std::env::var("ROUNDABOUT_TUNING").is_ok_and(|t| t.split(',').any(|x| x == word))
 }
@@ -31,6 +31,8 @@ pub struct Maker {
     device: wgpu::Device,
     /// The card works with half-size numbers, as Apple's and most newer ones do.
     pub half: bool,
+    /// Apple's own chip.
+    pub apple: bool,
 }
 impl Maker {
     pub fn pipeline(&self, module: &wgpu::ShaderModule, entry: &str) -> wgpu::ComputePipeline {
@@ -234,7 +236,7 @@ impl Gpu {
     pub fn compiled<'a, T: Send + 'static>(&self, slot: &'a OnceLock<Option<T>>, make: impl FnOnce(&Maker) -> T + Send + 'static) -> Result<&'a T> {
         slot.get_or_init(|| {
             let (tell, done) = mpsc::channel();
-            let maker = Maker { device: self.device.clone(), half: self.device.features().contains(wgpu::Features::SHADER_F16) };
+            let maker = Maker { device: self.device.clone(), half: self.device.features().contains(wgpu::Features::SHADER_F16), apple: (self.info.backend == wgpu::Backend::Metal && cfg!(target_arch = "aarch64") && !tuning("bytes")) || tuning("floats") };
             std::thread::spawn(move || {
                 let _ = tell.send(make(&maker));
             });

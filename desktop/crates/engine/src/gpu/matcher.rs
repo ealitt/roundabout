@@ -73,7 +73,8 @@ impl<'a> Loaded<'a> {
     pub fn run(&self, pairs: &[(usize, usize)], ratio: f32) -> Result<Vec<Vec<[u32; 2]>>> {
         let gpu = self.gpu;
         let pipes = gpu.compiled(&gpu.matcher, |gpu| {
-            let m = gpu.module(include_str!("../shaders/match.wgsl"));
+            let how = if gpu.apple { include_str!("../shaders/match_floats.wgsl") } else { include_str!("../shaders/match_bytes.wgsl") };
+            let m = gpu.module(&format!("{how}{}", include_str!("../shaders/match.wgsl")));
             Pipes { tile: gpu.pipeline(&m, "nn2Tile"), reduce: gpu.pipeline(&m, "colReduce") }
         })?;
         // Records start where a binding may start.

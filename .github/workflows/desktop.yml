@@ -174,7 +174,7 @@ jobs:
           ROUNDABOUT_DATA: ${{ github.workspace }}/timing
         run: |
           # Each improvement on its own, on the same computer: names say what is turned off.
-          for t in guarded,full full none guarded,full none; do
+          for t in guarded,full,bytes full,bytes bytes none guarded,full,bytes none; do
             ROUNDABOUT_TUNING=$t target/aarch64-apple-darwin/release/roundabout-cli build ../public/examples/hound --quality medium --name "$t"
           done
           target/aarch64-apple-darwin/release/roundabout-cli build ../public/examples/hound --quality high --name high
