@@ -5,7 +5,7 @@ name: Desktop app
 on:
   push:
     branches: [main]
-    paths: ['desktop/**', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', '!desktop/**.md', '.github/workflows/desktop.yml']
   workflow_dispatch:
     inputs:
       release:
@@ -111,7 +111,16 @@ jobs:
           (cd ff && grep "$f" checksums.sha256 | sha256sum -c -)
           cd ff && if [ "$RUNNER_OS" = Windows ]; then python -m zipfile -e "$f" .; else tar xf "$f"; fi && cd ..
           cp ff/ffmpeg-*/bin/ffmpeg* out/ && rm -f out/ffmpeg-*  && cp ff/ffmpeg-*/LICENSE.txt out/licenses/FFmpeg-LGPL.txt
-      - run: echo "FFmpeg $FFMPEG, unchanged. Source - https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz. It runs as a program of its own, and you can put another build in its place." > out/licenses/FFmpeg-source.txt
+      - name: Where the source of FFmpeg is
+        run: |
+          {
+            out/ffmpeg* -version | head -3
+            echo
+            echo "FFmpeg runs as a program of its own, and you can put another build in its place."
+            echo "Source: https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz and https://github.com/FFmpeg/FFmpeg"
+            [ "$RUNNER_OS" = macOS ] && echo "Built by .github/workflows/desktop.yml in https://github.com/ealitt/roundabout" || echo "Built by https://github.com/BtbN/FFmpeg-Builds, which has the build scripts and the sources of its libraries"
+          } > out/licenses/FFmpeg-source.txt
+          cat out/licenses/FFmpeg-source.txt
 
       # Windows' own shader compiler never finishes some of the graphics card programs.
       - name: Shader compiler for Windows
@@ -120,7 +129,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download "$DXC" --repo microsoft/DirectXShaderCompiler --pattern 'dxc_*.zip' --dir dxc
-          cd dxc && python -m zipfile -e dxc_*.zip . && cp bin/x64/dxcompiler.dll ../out/ && cat LICENSE* > ../out/licenses/DirectXShaderCompiler.txt
+          cd dxc && python -m zipfile -e dxc_*.zip . && cp bin/x64/dxcompiler.dll ../out/ && cat LICENSE-LLVM.txt LICENSE-MIT.txt > ../out/licenses/DirectXShaderCompiler.txt
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -qy libxkbcommon-dev libwayland-dev mesa-vulkan-drivers
@@ -136,6 +145,10 @@ jobs:
           E
       - name: Compile the tests
         run: cargo test --profile quick --workspace --no-run
+      - name: Notices of the Rust packages
+        run: |
+          case "$RUNNER_OS" in macOS) t="aarch64-apple-darwin x86_64-apple-darwin";; Windows) t=x86_64-pc-windows-msvc;; *) t=x86_64-unknown-linux-gnu;; esac
+          python packaging/licenses.py out/licenses/Rust-packages.txt $t
       - name: Test the engine
         timeout-minutes: 10
         run: cargo test --profile quick -p roundabout-engine -p sift -p matching -p reconstruction -p cubes
@@ -209,6 +222,10 @@ jobs:
           # From here on, only what is in the package.
           unset ROUNDABOUT_ONNX ROUNDABOUT_FFMPEG ROUNDABOUT_DXC
           export ROUNDABOUT_DATA="$PWD/smoke"
+          find "${d%/Contents/MacOS}" -type f | sort
+          for f in Rust-packages ONNX-Runtime-LICENSE ONNX-Runtime-ThirdPartyNotices FFmpeg-LGPL FFmpeg-source WebSfM-LICENSE SAM-2-Apache-2.0 Roundabout-LICENSE; do
+            test -s "$(find "${d%/Contents/MacOS}" -name "$f.txt")"
+          done
           $d/roundabout-cli models
           $d/roundabout-cli cards
           $d/roundabout-cli build ../public/examples/drone/drone.mp4 --cut auto --out smoke.3mf
@@ -235,4 +252,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=$(python3 -c 'import re; print(re.search(r"version = \"(.+?)\"", open("desktop/Cargo.toml").read()).group(1))')
-          gh release create "desktop-v$v" files/* --draft --target "$GITHUB_SHA" --title "Roundabout for the desktop $v" --notes "Mac, Windows and Linux. How to start it the first time: https://github.com/$GITHUB_REPOSITORY/blob/main/desktop/README.md"
+          gh release create "desktop-v$v" files/* --draft --target "$GITHUB_SHA" --title "Roundabout for the desktop $v" --notes-file desktop/packaging/release-notes.md

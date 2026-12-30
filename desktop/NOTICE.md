@@ -7,7 +7,7 @@ Roundabout for the desktop is Copyright (c) 2026 Eammon Littler, under the MIT l
 - Finding details, comparing pictures and the refinement of camera positions build on parts of
   [WebSfM](https://github.com/felixdahle/websfm), Copyright (c) 2026 Felix Dahle, MIT (`crates/solvers/LICENSE`).
 - The marching cubes tables come from the `poisson_reconstruction` crate, MIT or Apache 2.0 (`crates/solvers/cubes`).
-- Other Rust packages are listed in `Cargo.lock`, each under its own license.
+- Other Rust packages are listed in `Cargo.lock`, each under its own license. Their notices are in `licenses/Rust-packages.txt`.
 
 The order of work and some ideas follow the published documentation of Spirula Studio and
 LichtFeld Studio, which are under the GPL. The code is this project's own; none of theirs is in here.
@@ -16,7 +16,7 @@ LichtFeld Studio, which are under the GPL. The code is this project's own; none 
 
 - **SAM 2.1 (tiny)** by Meta, Apache License 2.0, in the ONNX files of the osam project (MIT).
   Its numbers are stored as 16 bit; nothing else is changed.
-- **ONNX Runtime** by Microsoft, MIT. The Windows version uses DirectML, under Microsoft's own terms.
+- **ONNX Runtime** by Microsoft, MIT. Its library is unchanged.
 - **DirectX Shader Compiler** (Windows only) by Microsoft, University of Illinois/NCSA license.
 - **FFmpeg**, LGPL 2.1 or later (LGPL 3 in the Windows and Linux builds, by BtbN). It is an unchanged program of its
   own, which you can replace. Its source is at ffmpeg.org; the version is in `licenses`.

@@ -8,8 +8,10 @@ root = here.parent.parent
 out = pathlib.Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
 system = platform.system()
-# The last version whose wheels still cover Intel Macs. The DirectML one also brings DirectML.dll.
-package, version = ('onnxruntime-directml', '1.23.0') if system == 'Windows' else ('onnxruntime', '1.23.2')
+# The last version whose wheels still cover Intel Macs. On Windows this one runs SAM on the
+# processor. DirectML would use the graphics card, but passing DirectML.dll on means accepting
+# Microsoft's terms for it, so that is left to whoever builds the app.
+package, version = 'onnxruntime', '1.23.2'
 
 
 def fetch(*which):
@@ -33,7 +35,7 @@ if system == 'Darwin':
         p.unlink()
 else:
     wheel = fetch()
-    wanted = ('capi/onnxruntime.dll', 'capi/onnxruntime_providers_shared.dll', 'capi/DirectML.dll') if system == 'Windows' else ('/capi/libonnxruntime.so',)
+    wanted = ('capi/onnxruntime.dll', 'capi/onnxruntime_providers_shared.dll') if system == 'Windows' else ('/capi/libonnxruntime.so',)
     found = [n for n in wheel.namelist() if n.endswith(wanted) or (system == 'Linux' and wanted[0] in n)]
     assert found, 'no library in ' + ', '.join(n for n in wheel.namelist() if 'capi/' in n)
     for n in found:
@@ -49,5 +51,13 @@ models = out / 'models'
 models.mkdir(exist_ok=True)
 for f in ('sam2.1-tiny-image.onnx', 'sam2.1-tiny-mask.onnx'):
     shutil.copy(root / 'public' / 'models' / f, models / f)
-for f, to in ((root / 'LICENSE', 'Roundabout-LICENSE.txt'), (here.parent / 'NOTICE.md', 'NOTICE.md')):
+desktop = here.parent
+for f, to in (
+    (root / 'LICENSE', 'Roundabout-LICENSE.txt'),
+    (desktop / 'NOTICE.md', 'NOTICE.md'),
+    (desktop / 'crates/solvers/LICENSE', 'WebSfM-LICENSE.txt'),
+    (desktop / 'crates/solvers/cubes/LICENSE', 'poisson_reconstruction-LICENSE.txt'),
+    (desktop / 'assets/APACHE-2.0.txt', 'SAM-2-Apache-2.0.txt'),
+    (desktop / 'AGENTS.md', '../AGENTS.md'),
+):
     shutil.copy(f, notices / to)

@@ -43,7 +43,8 @@ iPhone LiDAR files are read by the [web app](../README.md), not by this one yet.
   screen stays smooth. Without a card, every step runs on all processor cores.
 - A quick look finds which pictures belong together, and only those are compared in full.
 - The surface builder works in blocks, only near the surface, on all cores.
-- SAM runs on Core ML, DirectML or CUDA where it can.
+- SAM runs on Core ML on Apple silicon, and on the processor elsewhere. With a DirectML or CUDA build of
+  ONNX Runtime next to the app, it uses that where it is faster.
 
 ## Build it
 
