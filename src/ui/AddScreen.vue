@@ -6,6 +6,7 @@ import { roomText } from '../store/room.js'
 import { EXAMPLES, exampleUrl } from '../examples.js'
 import PhotoCredit from './PhotoCredit.vue'
 import StorageDialog from './StorageDialog.vue'
+import Icon from './Icon.vue'
 
 const over = ref(false)
 const photos = ref(null)
@@ -65,10 +66,10 @@ const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', 
         <h2>{{ onPhone ? 'Add photos, a video or a LiDAR scan' : 'Drop photos, a video or a LiDAR scan here' }}</h2>
         <div class="row choose">
           <button v-if="live.ready" class="button main" @click="openLive">Scan with LiDAR</button>
-          <button class="button" :class="{ main: !live.ready }" @click="photos.click()">Choose photos</button>
-          <button class="button" @click="video.click()">Choose a video</button>
+          <button class="button" :class="{ main: !live.ready }" @click="photos.click()"><Icon name="photo" />Choose photos</button>
+          <button class="button" @click="video.click()"><Icon name="video" />Choose a video</button>
           <button v-if="onPhone" class="button" @click="camera.click()">Record a video</button>
-          <button class="button" @click="lidar.click()">Choose a LiDAR scan</button>
+          <button class="button" @click="lidar.click()"><Icon name="cube" />Choose a LiDAR scan</button>
         </div>
         <p class="small soft">30 to 80 photos, or one slow video of about a minute</p>
       </div>
@@ -81,7 +82,7 @@ const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', 
     <section v-if="anything" class="recent" aria-labelledby="recent">
       <div class="row spread">
         <h2 id="recent">Your scans</h2>
-        <button v-if="app.room" class="button" @click="storing = true">Storage: {{ roomText(app.room.total) }}</button>
+        <button v-if="app.room" class="button" @click="storing = true"><Icon name="storage" />Storage: {{ roomText(app.room.total) }}</button>
       </div>
       <p v-if="!app.scans.length" class="soft">No scans on this device yet.</p>
       <ul class="cards">

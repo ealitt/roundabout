@@ -30,6 +30,8 @@
   --mark-wash: light-dark(#fdefd7, #3a2a10);
   --stop: light-dark(#b3261e, #ff8a80);
   --stage: light-dark(#d9e0df, #1a2120);
+  /* Under the pointer. */
+  --hover: light-dark(#e2eeea, #2b3937);
 
   font-family: 'Hanken Grotesk Variable', system-ui, sans-serif;
   font-size: 100%;
@@ -70,13 +72,17 @@ button, input, select { font: inherit; color: inherit; }
   text-decoration: none;
   white-space: nowrap;
 }
-.button:hover { border-color: var(--soft); }
+.button:hover:not(:disabled) { border-color: var(--mat); background: var(--hover); }
+.button:active:not(:disabled) { background: var(--mat-wash); }
 .button:disabled { opacity: 0.45; cursor: not-allowed; }
 .button.main { background: var(--mat); color: var(--mat-ink); border-color: transparent; }
-.button.main:hover { filter: brightness(1.08); }
+.button.main:hover:not(:disabled) { background: color-mix(in srgb, var(--mat) 82%, var(--ink)); border-color: transparent; }
+.button.main:active:not(:disabled) { background: color-mix(in srgb, var(--mat) 65%, var(--ink)); }
 .button.big { min-height: 52px; font-size: 1.0625rem; width: 100%; }
 .button.quiet { background: transparent; border-color: transparent; padding: 0 var(--s3); }
-.button.quiet:hover { background: var(--well); }
+.button.quiet:hover:not(:disabled) { background: var(--hover); border-color: color-mix(in srgb, var(--mat) 50%, transparent); color: var(--mat); }
+/* An icon alone. */
+.button.only { width: var(--target); padding: 0; flex: none; }
 .button[aria-pressed='true'] { background: var(--mat-wash); border-color: var(--mat); }
 
 .field {
@@ -99,4 +105,10 @@ button, input, select { font: inherit; color: inherit; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: no-preference) {
   .button, .drop, .shot { transition: background-color 0.15s, border-color 0.15s, filter 0.15s; }
+}
+
+/* The toolbar on the left, for those who chose it. On a narrow screen it stands above. */
+@media (min-width: 900px) {
+  :root[data-side='left'] .panes { grid-template-columns: 360px minmax(0, 1fr); }
+  :root[data-side='left'] .panes > .side { order: -1; border-left: 0; border-right: 1px solid var(--line); }
 }

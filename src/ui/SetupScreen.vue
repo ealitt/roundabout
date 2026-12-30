@@ -6,6 +6,8 @@ import { getExample } from '../examples.js'
 import QualityPicker from './QualityPicker.vue'
 import CutoutPicker from './CutoutPicker.vue'
 import LeverPanel from './LeverPanel.vue'
+import Icon from './Icon.vue'
+import PhotoViewer from './PhotoViewer.vue'
 import { graphicsCard } from '../engine/device.js'
 import { addFiles, app, build, depthOnly, openBuild, plan, setOption, setQuality, thumbUrl, toggleItem, tooFew, usedCount } from '../store/app.js'
 
@@ -14,6 +16,7 @@ const isVideo = computed(() => app.scan.kind === 'video')
 const left = computed(() => plan.value.filter((p) => !p.use && !p.spare).length)
 const spare = computed(() => plan.value.filter((p) => p.spare).length)
 const more = ref(null)
+const large = ref(null)
 const last = computed(() => app.scan.builds[app.scan.builds.length - 1])
 const isLidar = computed(() => app.scan.kind === 'lidar')
 const alone = computed(() => depthOnly(app.scan))
@@ -42,11 +45,11 @@ const example = computed(() => getExample(app.scan?.example))
         <div>
           <h2 id="shots">{{ usedCount }} {{ word }} will be used</h2>
           <p class="small soft">
-            <template v-if="left">{{ left }} left out. </template><template v-if="spare">{{ spare }} more wait for a higher quality. </template><template v-if="alone">These photos only add color.</template><template v-else>Select a {{ isVideo ? 'frame' : 'photo' }} to leave it out or bring it back.</template>
+            <template v-if="left">{{ left }} left out. </template><template v-if="spare">{{ spare }} more wait for a higher quality. </template><template v-if="alone">These photos only add color.</template><template v-else>Select a {{ isVideo ? 'frame' : 'photo' }} to see it large. Its tick leaves it out or brings it back.</template>
           </p>
         </div>
         <template v-if="!isVideo && !isLidar">
-          <button class="button" @click="more.click()">Add photos</button>
+          <button class="button" @click="more.click()"><Icon name="photo" />Add photos</button>
           <input ref="more" class="sr" type="file" accept="image/*" multiple tabindex="-1" aria-label="Add photos" @change="add" />
         </template>
       </div>
@@ -54,10 +57,11 @@ const example = computed(() => getExample(app.scan?.example))
       <PhotoCredit v-if="example" :example="example" />
       <ul class="grid">
         <li v-for="(p, i) in plan" :key="p.key">
-          <button class="shot" :class="{ out: !p.use }" :aria-pressed="p.use" :aria-label="describe(p, i)" :disabled="p.spare || alone" @click="toggleItem(p.key)">
+          <button class="shot" :class="{ out: !p.use }" :aria-label="`Look at ${describe(p, i)}`" @click="large = p.key">
             <img :src="thumbUrl(p)" alt="" loading="lazy" decoding="async" />
             <span v-if="!p.use && !p.spare" class="why small">{{ p.reason || 'Left out' }}</span>
           </button>
+          <button v-if="!p.spare && !alone" class="tick" role="checkbox" :aria-checked="p.use" :aria-label="`Use ${isVideo ? 'frame' : 'photo'} ${i + 1}`" :title="p.use ? 'Leave it out' : 'Use it'" @click="toggleItem(p.key)"><span><Icon name="check" :size="16" /></span></button>
         </li>
       </ul>
     </section>
@@ -90,6 +94,7 @@ const example = computed(() => getExample(app.scan?.example))
         </div>
       </details>
     </aside>
+    <PhotoViewer v-if="large" :start="large" :word="isVideo ? 'Frame' : 'Photo'" @close="large = null" />
   </div>
 </template>
 
@@ -98,11 +103,17 @@ const example = computed(() => getExample(app.scan?.example))
 .shots { padding: var(--s5); overflow: auto; display: grid; gap: var(--s4); align-content: start; }
 .head { flex-wrap: nowrap; align-items: start; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: var(--s2); }
+.grid li { position: relative; }
 .shot { all: unset; box-sizing: border-box; cursor: pointer; position: relative; display: block; width: 100%; border-radius: var(--r1); overflow: hidden; background: var(--well); }
 .shot:focus-visible { outline: 3px solid var(--mat); outline-offset: 2px; }
 .shot img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
 .shot.out img { opacity: 0.28; filter: grayscale(1); }
-.shot:disabled { cursor: default; }
+.shot:hover { box-shadow: 0 0 0 2px var(--mat); }
+.tick { all: unset; position: absolute; top: 0; right: 0; width: 40px; height: 40px; display: grid; place-items: center; cursor: pointer; }
+.tick span { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; border: 2px solid #fff; background: rgb(0 0 0 / 0.4); color: transparent; box-shadow: 0 0 2px rgb(0 0 0 / 0.5); }
+.tick:hover span { transform: scale(1.12); color: rgb(255 255 255 / 0.7); }
+.tick[aria-checked='true'] span { background: var(--mat); color: var(--mat-ink); }
+.tick:focus-visible span { outline: 3px solid var(--mat); outline-offset: 2px; }
 .why { position: absolute; inset: auto 0 0; padding: 2px var(--s2); background: color-mix(in srgb, var(--panel) 88%, transparent); font-weight: 600; font-size: 0.75rem; }
 .side { padding: var(--s5); border-left: 1px solid var(--line); background: var(--panel); overflow: auto; }
 .ring { align-self: center; max-width: 168px; flex: none; }

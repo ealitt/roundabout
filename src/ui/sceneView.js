@@ -50,6 +50,8 @@ export class SceneView {
     this.theme = matchMedia('(prefers-color-scheme: dark)')
     this.onTheme = () => this.paint()
     this.theme.addEventListener('change', this.onTheme)
+    this.chosen = new MutationObserver(this.onTheme)
+    this.chosen.observe(document.documentElement, { attributeFilter: ['data-theme'] })
     this.radius = 1
     this.paint()
     this.fit()
@@ -293,6 +295,7 @@ export class SceneView {
     this.gone = true
     this.resize.disconnect()
     this.theme.removeEventListener('change', this.onTheme)
+    this.chosen.disconnect()
     this.controls.dispose()
     this.clear()
     this.clear(this.marks)

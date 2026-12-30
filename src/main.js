@@ -1,10 +1,14 @@
 import { createApp } from 'vue'
 import './styles/base.css'
 import App from './ui/App.vue'
+import './store/look.js'
 import { app } from './store/app.js'
+import { keepLog } from './store/log.js'
+import { APP } from './config.js'
 import { installPageApi } from './api/page.js'
 import { installLive } from './lidar/live.js'
 
+keepLog(APP.version)
 installLive()
 createApp(App).mount('#app')
 installPageApi()

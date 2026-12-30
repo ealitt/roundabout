@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowR
 import PhotoCredit from './PhotoCredit.vue'
 import { getExample } from '../examples.js'
 import SpanSlider from './SpanSlider.vue'
+import Icon from './Icon.vue'
 import { NO_VIEW, matCell, openView } from './sceneView.js'
 import { app, bounds, cropModel, current, edits, openBuild, resetEdits, result, sizeModel, turnModel } from '../store/app.js'
 import { getQuality } from '../engine/quality.js'
@@ -149,7 +150,7 @@ const example = computed(() => getExample(app.scan?.example))
     <div class="stage">
       <div ref="host" class="canvas" :class="{ aim: tool === 'size' }" tabindex="0" role="img" aria-label="3D model. Drag, or use the arrow keys, to turn it." @pointerdown="press" @pointerup="release" @keydown="keys" />
       <div class="over">
-        <button v-if="!blind" class="button small" :aria-pressed="!color" @click="color = !color">{{ color ? 'Show shape only' : 'Show color' }}</button>
+        <button v-if="!blind" class="button small" :aria-pressed="!color" @click="color = !color"><Icon :name="color ? 'cube' : 'color'" />{{ color ? 'Show shape only' : 'Show color' }}</button>
       </div>
       <p v-if="result && !result.solid" class="note empty">The crop leaves nothing. Widen it, or start over.</p>
       <p v-else-if="blind" class="note empty">{{ NO_VIEW }}</p>

@@ -123,6 +123,8 @@ export async function resetEngine() {
   }
 }
 
+/** The engine's lines as it keeps them: { time, level, source, message }. */
+export const engineLines = () => core?.lines ?? []
 export function engineLog() {
   return (core?.lines ?? []).map((e) => `${e.level}\t${e.source}\t${e.message}`)
 }
