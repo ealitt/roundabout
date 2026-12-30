@@ -65,8 +65,8 @@ pub struct Gpu {
     seats: (Mutex<usize>, Condvar),
     sift: OnceLock<Option<sift::Pipes>>,
     matcher: OnceLock<Option<matcher::Pipes>>,
-    /// By the size of the window, its step, and the way to sweep.
-    depth: Mutex<HashMap<(i32, i32, bool), Arc<OnceLock<Option<depth::Pipes>>>>>,
+    /// By the size of the window, its step, the way to sweep, and the photos compared.
+    depth: Mutex<HashMap<(i32, i32, bool, usize), Arc<OnceLock<Option<depth::Pipes>>>>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]

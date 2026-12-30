@@ -4,14 +4,13 @@
 // in red-black sweeps, and is refined by ever smaller changes. The view selection is ACMH's
 // (Xu and Tao 2019), or the mean of the best K photos.
 
-// In front of this go, from gpu/depth.rs: `Kept`, WINDOW (samples in a window), ACMH (which of
+// In front of this go, from gpu/depth.rs: `Kept`, WINDOW (samples in a window), MAX_SRC (photos compared), ACMH (which of
 // the two ways to sweep), and the two window functions written out sample by sample. A loop
 // over the window waits for each picture sample before it asks for the next, and its numbers
 // end up in slow memory.
 
 const PI : f32 = 3.14159265359;
 const HALF_PI : f32 = 1.57079632679;
-const MAX_SRC : u32 = 16u;
 // Sentinel: a source that provides no measurement (warp OOB / masked / <4 px /
 // textureless REFERENCE patch). aggCost excludes these instead of averaging a max cost 2.0 in
 // (Step 1 — adaptive best-K over *valid* sources). Test with >= INVALID_THRESH.
@@ -222,7 +221,7 @@ fn regionOffset(r : u32, k : u32) -> vec2<i32> {
 }
 
 // Per-source photometric costs of one hypothesis (INVALID → the max cost 2).
-fn sourceCosts(u : u32, v : u32, depth : f32, n : vec3<f32>, out : ptr<function, array<f32, 16>>) {
+fn sourceCosts(u : u32, v : u32, depth : f32, n : vec3<f32>, out : ptr<function, array<f32, MAX_SRC>>) {
   let ns = min(params.nSrc, MAX_SRC);
   for (var s = 0u; s < ns; s = s + 1u) {
     var c = 2.0;
@@ -234,7 +233,7 @@ fn sourceCosts(u : u32, v : u32, depth : f32, n : vec3<f32>, out : ptr<function,
   }
 }
 
-fn weightedCost(c : ptr<function, array<f32, 16>>, w : ptr<function, array<f32, 16>>) -> f32 {
+fn weightedCost(c : ptr<function, array<f32, MAX_SRC>>, w : ptr<function, array<f32, MAX_SRC>>) -> f32 {
   let ns = min(params.nSrc, MAX_SRC);
   var sw = 0.0; var sc = 0.0;
   for (var s = 0u; s < ns; s = s + 1u) { sw += (*w)[s]; sc += (*w)[s] * (*c)[s]; }
@@ -242,7 +241,7 @@ fn weightedCost(c : ptr<function, array<f32, 16>>, w : ptr<function, array<f32, 
 }
 
 // The photos that have a say for this pixel, the weightiest first.
-struct Say { count : u32, sum : f32, id : array<u32, 16>, w : array<f32, 16> };
+struct Say { count : u32, sum : f32, id : array<u32, MAX_SRC>, w : array<f32, MAX_SRC> };
 
 // weightedCost of a plane that is only of use below `beat`: photos without weight aren't
 // looked at, and it stops as soon as `beat` is out of reach. A random plane mostly fails
@@ -294,16 +293,16 @@ fn acmhSweep(u : u32, v : u32, i : u32) {
   }
 
   // 2. The cost matrix, then the view weights (eqs. 2–5).
-  var C : array<array<f32, 16>, 9>;
+  var C : array<array<f32, MAX_SRC>, 9>;
   for (var h = 0u; h < nh; h = h + 1u) {
-    var row : array<f32, 16>;
+    var row : array<f32, MAX_SRC>;
     sourceCosts(u, v, hD[h], hN[h], &row);
     C[h] = row;
   }
   let t = f32(ctrl.iter);
   let tau = ACMH_TAU0 * exp(-t * t / ACMH_ALPHA);
   let prev = selView[i];
-  var w : array<f32, 16>;
+  var w : array<f32, MAX_SRC>;
   var anySel = false;
   for (var s = 0u; s < ns; s = s + 1u) {
     var good = 0u; var bad = 0u; var sumImp = 0.0;

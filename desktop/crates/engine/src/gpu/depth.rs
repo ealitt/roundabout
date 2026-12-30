@@ -54,13 +54,13 @@ struct Ctrl {
 /// The shader for one size of window, with both of its loops over the window written out.
 /// Each pixel keeps that window to itself. Half-size numbers do for that, and leave the card
 /// more room to work on many pixels at once.
-fn code(half: bool, radius: i32, step: i32, thorough: bool) -> String {
+fn code(half: bool, radius: i32, step: i32, thorough: bool, sources: usize) -> String {
     use std::fmt::Write;
     let reach = radius / step * step;
     let line: Vec<i32> = (-reach..=reach).step_by(step as usize).collect();
     let spots: Vec<(i32, i32)> = line.iter().flat_map(|y| line.iter().map(move |x| (*x, *y))).collect();
     let mut c = String::from(if half { "enable f16;\nalias Kept = f16;\n" } else { "alias Kept = f32;\n" });
-    let _ = writeln!(c, "const WINDOW = {}u;\nconst REACH = {reach}.0;\nconst ACMH = {thorough};", spots.len());
+    let _ = writeln!(c, "const WINDOW = {}u;\nconst REACH = {reach}.0;\nconst ACMH = {thorough};\nconst MAX_SRC = {sources}u;", spots.len());
     c += include_str!("../shaders/depth.wgsl");
     // The weight of every sample and its brightness around the weighted mean.
     c += "fn prepareWindow(u : u32, v : u32) {
@@ -145,10 +145,10 @@ impl<'a> Stack<'a> {
     /// One photo, from the coarsest size to the finest.
     pub fn measure(&self, levels: &[Vec<Flat>], task: &Task, plan: &Plan) -> Result<Raw> {
         let gpu = self.gpu;
-        let (radius, step, thorough) = (plan.radius, plan.step, plan.thorough);
-        let slot = gpu.depth.lock().unwrap().entry((radius, step, thorough)).or_default().clone();
+        let (radius, step, thorough, sources) = (plan.radius, plan.step, plan.thorough, plan.sources.max(task.sources.len()));
+        let slot = gpu.depth.lock().unwrap().entry((radius, step, thorough, sources)).or_default().clone();
         let pipes = gpu.compiled(&slot, move |gpu| Pipes {
-            main: gpu.pipeline(&gpu.module(&code(gpu.half, radius, step, thorough)), "main"),
+            main: gpu.pipeline(&gpu.module(&code(gpu.half, radius, step, thorough, sources)), "main"),
             sampler: gpu.device().create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
         })?;
         let _seat = gpu.seat();
