@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/solvers/sift", "crates/solvers/matching", "crates/solvers/reconstruction", "crates/solvers/cubes", "crates/engine"]
+members = ["crates/solvers/sift", "crates/solvers/matching", "crates/solvers/reconstruction", "crates/solvers/cubes", "crates/engine", "crates/app"]
 
 [workspace.package]
 version = "0.1.0"

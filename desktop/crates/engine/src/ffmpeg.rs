@@ -71,6 +71,20 @@ pub fn still(path: &Path) -> Result<RgbImage> {
     Ok(image::load_from_memory(&out.stdout)?.into_rgb8())
 }
 
+/// One frame of a video, at most `max` pixels long.
+pub fn frame_at(path: &Path, at: f64, max: u32) -> Result<RgbImage> {
+    let mut c = ffmpeg()?;
+    c.args(["-loglevel", "error", "-ss", &format!("{:.3}", at.max(0.0)), "-i"]).arg(path).args(["-frames:v", "1"]);
+    if max > 0 {
+        c.args(["-vf", &format!("scale='if(gt(iw,ih),min({max},iw),-2)':'if(gt(iw,ih),-2,min({max},ih))':flags=area")]);
+    }
+    let out = c.args(["-c:v", "bmp", "-f", "image2pipe", "-"]).output()?;
+    if out.stdout.is_empty() {
+        bail!("There is no picture at {at:.1} seconds");
+    }
+    Ok(image::load_from_memory(&out.stdout)?.into_rgb8())
+}
+
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Clip {
     pub seconds: f64,

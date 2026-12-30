@@ -1,0 +1,169 @@
+# Builds and tests Roundabout for the desktop on Mac, Windows and Linux. The finished apps are
+# kept with each run. A tag like desktop-v0.1.0 also puts them on a draft release, which
+# nobody sees until you publish it.
+name: Desktop app
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
+    tags: ['desktop-v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  FFMPEG: '8.1'
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: mac-apple-silicon }
+          - { os: macos-15-intel, name: mac-intel }
+          - { os: windows-latest, name: windows }
+          - { os: ubuntu-22.04, name: linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: cargo-${{ matrix.name }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-${{ matrix.name }}-${{ hashFiles('desktop/Cargo.lock') }}-
+            cargo-${{ matrix.name }}-
+      - uses: actions/cache@v4
+        id: models
+        with:
+          path: public/models
+          key: models-${{ hashFiles('scripts/get-models.py') }}
+          enableCrossOsArchive: true
+      - if: steps.models.outputs.cache-hit != 'true'
+        run: python -m pip install onnx==1.24.0 numpy && python ../scripts/get-models.py
+      - name: ONNX Runtime and models
+        run: python packaging/collect.py out
+
+      # FFmpeg under the LGPL. For Mac nobody publishes such a build, so it is made here, with
+      # only what reading photos and videos takes.
+      - name: FFmpeg for Mac
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        id: ffmpeg
+        with:
+          path: desktop/ffmpeg-mac
+          key: ffmpeg-${{ matrix.name }}-${{ env.FFMPEG }}-1
+      - if: runner.os == 'macOS' && steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL "https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz" -o ffmpeg.tar.xz
+          mkdir -p ffmpeg-src ffmpeg-mac && tar xf ffmpeg.tar.xz -C ffmpeg-src --strip-components 1
+          cd ffmpeg-src
+          command -v nasm >/dev/null || brew install nasm
+          ./configure --disable-everything --disable-doc --disable-network --disable-autodetect --disable-ffplay --disable-ffprobe \
+            --enable-videotoolbox --enable-zlib --extra-cflags=-mmacosx-version-min=13.0 --extra-ldflags=-mmacosx-version-min=13.0 \
+            --enable-protocol=file,pipe --enable-demuxer=mov,matroska,avi,mpegts,mpegps,image2,image2pipe,h264,hevc \
+            --enable-decoder=h264,hevc,vp8,vp9,av1,mpeg4,mpeg2video,mjpeg,prores,png,bmp,rawvideo \
+            --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox,vp9_videotoolbox,av1_videotoolbox,prores_videotoolbox \
+            --enable-parser=h264,hevc,vp8,vp9,av1,mpeg4video,mpegvideo,mjpeg --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,vp9_superframe_split,av1_frame_merge \
+            --enable-encoder=mjpeg,bmp,rawvideo --enable-muxer=image2,image2pipe,rawvideo,null \
+            --enable-filter=fps,scale,select,format,hwdownload,transpose,hflip,vflip,rotate,null,xstack,crop,copy,setpts
+          make -j3
+          cp ffmpeg COPYING.LGPLv2.1 ../ffmpeg-mac/
+      - if: runner.os == 'macOS'
+        run: cp ffmpeg-mac/ffmpeg out/ && cp ffmpeg-mac/COPYING.LGPLv2.1 out/licenses/FFmpeg-LGPL.txt
+      - name: FFmpeg for Windows and Linux
+        if: runner.os != 'macOS'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then f="ffmpeg-n$FFMPEG-latest-win64-lgpl-$FFMPEG.zip"; else f="ffmpeg-n$FFMPEG-latest-linux64-lgpl-$FFMPEG.tar.xz"; fi
+          gh release download latest --repo BtbN/FFmpeg-Builds --pattern "$f" --pattern checksums.sha256 --dir ff
+          (cd ff && grep "$f" checksums.sha256 | sha256sum -c -)
+          cd ff && if [ "$RUNNER_OS" = Windows ]; then unzip -q "$f"; else tar xf "$f"; fi && cd ..
+          cp ff/ffmpeg-*/bin/ffmpeg* out/ && rm -f out/ffmpeg-*  && cp ff/ffmpeg-*/LICENSE.txt out/licenses/FFmpeg-LGPL.txt
+      - run: echo "FFmpeg $FFMPEG, unchanged. Source - https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz. It runs as a program of its own, and you can put another build in its place." > out/licenses/FFmpeg-source.txt
+
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy libxkbcommon-dev libwayland-dev mesa-vulkan-drivers
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Test
+        env:
+          ROUNDABOUT_SHOTS: ${{ github.workspace }}/shots
+          ROUNDABOUT_TEST_PHOTOS: ${{ github.workspace }}/public/examples/hound
+          ROUNDABOUT_TEST_VIDEO: ${{ github.workspace }}/public/examples/drone/drone.mp4
+        run: |
+          export ROUNDABOUT_ONNX="$(python -c 'import glob, os; print(os.path.abspath(next(f for f in sorted(glob.glob("out/*onnxruntime*")) if not f.endswith("shared.dll"))))')"
+          export ROUNDABOUT_FFMPEG="$(python -c 'import glob, os; print(os.path.abspath(glob.glob("out/ffmpeg*")[0]))')"
+          cargo test --release --workspace -- --nocapture
+      - run: cargo build --release --bins
+      - name: What this computer has
+        run: cargo run --release --bin roundabout-cli -- cards
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-${{ matrix.name }}
+          path: shots
+          if-no-files-found: ignore
+
+      - name: Pack for Mac
+        if: runner.os == 'macOS'
+        run: |
+          v=$(python -c 'import re; print(re.search(r"version = \"(.+?)\"", open("Cargo.toml").read()).group(1))')
+          app=Roundabout.app/Contents; mkdir -p $app/MacOS $app/Resources
+          cp target/release/roundabout target/release/roundabout-cli $app/MacOS/
+          cp -R out/* $app/Resources/
+          sed "s/VERSION/$v/" packaging/Info.plist > $app/Info.plist
+          mkdir Roundabout.iconset
+          for s in 16 32 128 256 512; do sips -z $s $s packaging/icon.png --out Roundabout.iconset/icon_${s}x$s.png >/dev/null; sips -z $((s*2)) $((s*2)) packaging/icon.png --out Roundabout.iconset/icon_${s}x$s@2x.png >/dev/null; done
+          iconutil -c icns Roundabout.iconset -o $app/Resources/Roundabout.icns
+          # Signed only for this computer: without an Apple developer account, macOS asks before the first start.
+          codesign --force --deep --sign - Roundabout.app
+          mkdir pack && ditto -c -k --keepParent Roundabout.app pack/Roundabout-${{ matrix.name }}.zip
+      - name: Pack for Windows
+        if: runner.os == 'Windows'
+        run: |
+          mkdir -p pack Roundabout && cp target/release/roundabout.exe target/release/roundabout-cli.exe Roundabout/ && cp -r out/* Roundabout/
+          python -c 'import shutil; shutil.make_archive("pack/Roundabout-windows", "zip", ".", "Roundabout")'
+      - name: Pack for Linux
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p pack roundabout && cp target/release/roundabout target/release/roundabout-cli packaging/roundabout.desktop roundabout/ && cp packaging/icon.png roundabout/roundabout.png && cp -r out/* roundabout/
+          tar czf pack/Roundabout-linux.tar.gz roundabout
+      - name: The packed app starts and builds
+        run: |
+          case "$RUNNER_OS" in macOS) d=Roundabout.app/Contents/MacOS;; Windows) d=Roundabout;; *) d=roundabout;; esac
+          $d/roundabout-cli models
+          $d/roundabout-cli cards
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Roundabout-${{ matrix.name }}
+          path: desktop/pack/*
+  release:
+    needs: app
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Roundabout-*
+          merge-multiple: true
+          path: files
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --draft --title "Roundabout for the desktop ${GITHUB_REF_NAME#desktop-v}" --notes "Mac, Windows and Linux. See desktop/README.md for the first start."

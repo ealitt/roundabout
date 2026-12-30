@@ -102,6 +102,10 @@ impl Gpu {
         }
         None
     }
+    /// Opens the card with this name.
+    pub fn named(name: &str) -> Option<Arc<Gpu>> {
+        adapters().iter().filter(|a| a.get_info().name == name).find_map(|a| Gpu::on(a).ok()).map(Arc::new)
+    }
     fn on(a: &wgpu::Adapter) -> Result<Gpu> {
         let has = a.limits();
         let want = wgpu::Limits {
@@ -219,7 +223,7 @@ impl Gpu {
         slice.map_async(wgpu::MapMode::Read, move |r| {
             tell.send(r).ok();
         });
-        self.wait(ticket)?;
+        self.wait(Some(ticket))?;
         // Another thread's wait may be the one that calls back, so give it a moment.
         told.recv_timeout(SILENT).map_err(|_| anyhow!("the graphics card stopped answering"))??;
         let out = slice.get_mapped_range()?.to_vec();

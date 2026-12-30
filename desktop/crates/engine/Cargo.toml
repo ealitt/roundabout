@@ -28,7 +28,7 @@ serde_json = "1"
 sha2 = "0.10"
 sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 ureq = "3"
-wgpu = "31"
+wgpu = "30"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [lints]

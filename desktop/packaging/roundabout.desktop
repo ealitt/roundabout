@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Roundabout
+Comment=Turn photos or a video of a small object into a 3D model
+Exec=roundabout %F
+Icon=roundabout
+Categories=Graphics;3DGraphics;
+MimeType=image/jpeg;image/png;video/mp4;
+StartupWMClass=roundabout

@@ -1,0 +1,245 @@
+//! The finished model: look at it, give it its size, take it along.
+use super::{add::count, in_words, theme, App, Msg};
+use eframe::egui::{self, vec2, RichText, Ui};
+use roundabout_engine::export::{self, FORMATS};
+use roundabout_engine::model::{Edits, Scan};
+use roundabout_engine::quality::LEVELS;
+
+fn copy(s: &Scan) -> Scan {
+    Scan { solid: s.solid.clone(), wrapped: s.wrapped.clone(), eyes: vec![], facts: s.facts.clone(), edits: s.edits }
+}
+
+impl App {
+    pub(super) fn model_screen(&mut self, ui: &mut Ui) {
+        let p = theme::paint(ui);
+        egui::Panel::right("model").resizable(false).exact_size(360.0).frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 20, right: 8, top: 16, bottom: 0 })).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                ui.set_width(ui.available_width() - 14.0);
+                self.model_panel(ui);
+                ui.add_space(20.0);
+            });
+        });
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.stage)).show(ui, |ui| {
+            let size = ui.available_size();
+            let Some(v) = &mut self.view else {
+                ui.centered_and_justified(|ui| ui.label("This computer can't show 3D here. Export still works."));
+                return;
+            };
+            let r = v.ui(ui, size, "3D model. Drag to turn it, scroll to come closer");
+            let corner = r.rect.left_top() + vec2(16.0, 16.0);
+            egui::Area::new(egui::Id::new("over")).fixed_pos(corner).order(egui::Order::Middle).show(ui.ctx(), |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button(if v.shape_only { "Show color" } else { "Show shape only" }).clicked() {
+                        v.shape_only = !v.shape_only;
+                        v.redraw();
+                    }
+                    if ui.button(if v.turning { "Stop turning" } else { "Turn slowly" }).clicked() {
+                        v.turning = !v.turning;
+                    }
+                });
+            });
+        });
+    }
+
+    fn model_panel(&mut self, ui: &mut Ui) {
+        let p = theme::paint(ui);
+        self.depth_switch(ui);
+        let advanced = self.prefs.advanced;
+        let Some(o) = &mut self.open else { return };
+        let mut edited = false;
+        ui.add_space(4.0);
+        let r = ui.add(egui::TextEdit::singleline(&mut o.entry.name).font(egui::FontId::new(19.0, theme::strong())).desired_width(f32::INFINITY).margin(vec2(8.0, 6.0)));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Name"));
+        edited |= r.lost_focus();
+        let f = &o.entry.facts;
+        let level = LEVELS.iter().find(|l| l.id == f.quality).map_or("", |l| l.label);
+        theme::soft(ui, format!("{level} quality, {} triangles, {} of {} pictures placed, built in {}", count(f.triangles), f.placed, f.used, spent(f.seconds)));
+        let mut notes: Vec<String> = vec![];
+        if f.shell {
+            notes.push("Large parts were never seen, so this is a hollow wall and not a solid. Photos of the missing sides fix it.".into());
+        } else if !f.closed {
+            notes.push("The surface has small gaps. Most slicers close them.".into());
+        }
+        if f.placed * 10 < f.used * 8 {
+            notes.push("Many pictures found no place. More overlap between them helps more than a higher quality.".into());
+        }
+        if let Some(w) = &f.cut_missed {
+            notes.push(format!("Built without the cut-out. {w}"));
+        }
+        for n in notes {
+            egui::Frame::new().fill(p.well).corner_radius(6).inner_margin(10).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(n).color(p.mark).size(13.5));
+            });
+        }
+
+        ui.add_space(10.0);
+        theme::heading(ui, "Real size");
+        let sized = o.scan.edits.mm_per_unit;
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("axis").width(92.0).selected_text(["Width", "Depth", "Height"][o.axis]).show_ui(ui, |ui| {
+                for (i, l) in [(2, "Height"), (0, "Width"), (1, "Depth")] {
+                    ui.selectable_value(&mut o.axis, i, l);
+                }
+            });
+            let r = ui.add(egui::TextEdit::singleline(&mut o.length).hint_text(sized.map_or("120".into(), |_| format!("{:.1}", o.size[o.axis]))).desired_width(80.0).margin(vec2(8.0, 7.0)));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Length in millimeters"));
+            ui.label("mm");
+            let v = o.length.trim().replace(',', ".").parse::<f64>().ok().filter(|v| *v > 0.0);
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.add_enabled(v.is_some(), egui::Button::new("Set")).clicked() || enter) && v.is_some() {
+                o.scan.set_length(o.axis, v.unwrap());
+                o.length.clear();
+                edited = true;
+            }
+        });
+        if o.scan.edits.mm_per_unit.is_some() {
+            theme::soft(ui, format!("{:.1} × {:.1} × {:.1} mm, width × depth × height", o.size[0], o.size[1], o.size[2]));
+        } else {
+            theme::soft(ui, "Photos don't tell how large something is. Measure one side and set it here before you print.");
+        }
+
+        ui.add_space(10.0);
+        theme::heading(ui, "Stand it up");
+        ui.horizontal(|ui| {
+            for (a, l) in [(0, "Tip forward"), (1, "Tip sideways"), (2, "Turn")] {
+                if ui.button(l).clicked() {
+                    // The same length stays set: only the axes change names.
+                    o.scan.edits.quarter(a);
+                    edited = true;
+                }
+            }
+        });
+        if advanced {
+            ui.add_space(10.0);
+            theme::heading(ui, "Crop");
+            let (lo, hi) = o.scan.turned();
+            let (mut a, mut b) = o.scan.edits.crop.unwrap_or((lo, hi));
+            let mut touched = false;
+            for (i, l) in ["Width", "Depth", "Height"].iter().enumerate() {
+                let long = hi[i] - lo[i];
+                let (mut x, mut y) = ((a[i] - lo[i]) / long * 100.0, (b[i] - lo[i]) / long * 100.0);
+                ui.horizontal(|ui| {
+                    ui.add_sized([52.0, 20.0], egui::Label::new(*l));
+                    ui.spacing_mut().slider_width = (ui.available_width() - 16.0) / 2.0;
+                    let r1 = ui.add(egui::Slider::new(&mut x, 0.0..=100.0).show_value(false));
+                    r1.widget_info(|| egui::WidgetInfo::slider(true, x as f64, format!("{l} from, percent")));
+                    let r2 = ui.add(egui::Slider::new(&mut y, 0.0..=100.0).show_value(false));
+                    r2.widget_info(|| egui::WidgetInfo::slider(true, y as f64, format!("{l} to, percent")));
+                    if r1.changed() || r2.changed() {
+                        if r1.changed() { x = x.min(y - 1.0) } else { y = y.max(x + 1.0) }
+                        a[i] = lo[i] + x.max(0.0) / 100.0 * long;
+                        b[i] = lo[i] + y.min(100.0) / 100.0 * long;
+                        touched = true;
+                    }
+                    // Saved once the slider is let go.
+                    edited |= r1.drag_stopped() || r2.drag_stopped() || r1.lost_focus() || r2.lost_focus();
+                });
+            }
+            if touched {
+                let all = (0..3).all(|i| a[i] <= lo[i] + 1e-6 && b[i] >= hi[i] - 1e-6);
+                o.scan.edits.crop = (!all).then_some((a, b));
+                o.measure();
+                if let Some(v) = &mut self.view {
+                    v.edits(&o.scan);
+                }
+            }
+        }
+        if o.scan.edits != Edits::default() && theme::quiet(ui, "Undo all changes").clicked() {
+            o.scan.edits = Edits::default();
+            edited = true;
+        }
+
+        ui.add_space(10.0);
+        theme::heading(ui, "Export");
+        let mut kind = None;
+        if theme::main_button(ui, if o.saving { "Saving" } else { "Export for 3D printing (3MF)" }, true, !o.saving).clicked() {
+            kind = Some("3mf");
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (k, l, about) in FORMATS.iter().skip(1) {
+                if ui.add_enabled(!o.saving, egui::Button::new(*l)).on_hover_text(*about).clicked() {
+                    kind = Some(k);
+                }
+            }
+        });
+        match &o.saved {
+            Some(Ok(f)) if !f.is_empty() => {
+                theme::soft(ui, format!("Saved {}", f[0].file_name().unwrap_or_default().to_string_lossy()));
+            }
+            Some(Err(e)) => {
+                ui.colored_label(p.stop, e);
+            }
+            _ => {
+                theme::soft(ui, "OBJ and GLB keep the photo color.");
+            }
+        }
+        if let Some(k) = kind {
+            o.saving = true;
+            let s = copy(&o.scan);
+            let name = o.entry.name.clone();
+            self.aside(move |post| {
+                let clean: String = name.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '-' }).collect();
+                let label = FORMATS.iter().find(|f| f.0 == k).unwrap().1;
+                let to = rfd::FileDialog::new().set_title("Export").set_file_name(format!("{}.{k}", clean.trim())).add_filter(label, &[k]).save_file();
+                post.send(Msg::Saved(match to {
+                    None => Ok(vec![]),
+                    Some(t) => export::save(&s, &if t.extension().is_none() { t.with_extension(k) } else { t }).map_err(|e| in_words(&e)),
+                }));
+            });
+        }
+        if edited {
+            self.edited();
+        }
+
+        ui.add_space(10.0);
+        theme::heading(ui, "Build it again");
+        let mut go = None;
+        if let Some(o) = &mut self.open {
+            let names: Vec<(String, &str)> = LEVELS.iter().map(|l| (l.id.to_string(), if l.id == "extra" { "Extra" } else { l.label })).collect();
+            theme::choose(ui, &mut o.again, &names);
+            theme::soft(ui, LEVELS.iter().find(|l| l.id == o.again).map_or("", |l| l.summary));
+            ui.horizontal(|ui| {
+                if ui.button("Build").clicked() {
+                    go = Some(Some(o.again.clone()));
+                }
+                if ui.button("Change photos or settings").clicked() {
+                    go = Some(None);
+                }
+            });
+        }
+        if let Some(q) = go {
+            self.again(q);
+            return;
+        }
+        let Some(o) = &self.open else { return };
+        if advanced {
+            ui.add_space(10.0);
+            theme::heading(ui, "Details");
+            let f = &o.entry.facts;
+            let mut rows = vec![("Worked on".to_string(), f.device.clone()), ("Pictures measured for depth".into(), f.measured.to_string()), ("Points".into(), count(f.points)), ("Closed".into(), if f.closed { "yes" } else { "no" }.into())];
+            let s = &o.entry.sorted;
+            if s.blurry + s.still + s.exposure > 0 {
+                rows.push(("Left out".into(), format!("{} blurry, {} still, {} badly lit", s.blurry, s.still, s.exposure)));
+            }
+            for (k, t) in &f.spent {
+                rows.push((roundabout_engine::pipeline::STEPS.iter().find(|s| s.0 == k).map_or(k.as_str(), |s| s.2).into(), format!("{t:.1} s")));
+            }
+            egui::Grid::new("facts").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+                for (a, b) in rows {
+                    theme::soft(ui, a);
+                    ui.label(RichText::new(b).size(13.0));
+                    ui.end_row();
+                }
+            });
+        }
+        ui.add_space(12.0);
+        if theme::quiet(ui, "Delete this scan…").clicked() {
+            self.ask_delete = Some(o.entry.id.clone());
+        }
+    }
+}
+fn spent(s: f64) -> String {
+    let s = s.round() as u64;
+    if s < 90 { format!("{s} seconds") } else { format!("{} minutes", (s + 30) / 60) }
+}

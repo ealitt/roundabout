@@ -91,9 +91,8 @@ pub fn beside() -> Vec<PathBuf> {
         out.push(d.join("../Resources"));
         out.push(d.join("../Frameworks"));
         out.push(d.join("../lib/roundabout"));
-        // target/release and target/release/examples in the repo.
-        out.push(d.join("../../../public"));
-        out.push(d.join("../../../../public"));
+        // Run from the source tree, the web app's copy serves.
+        out.extend(d.ancestors().take(9).filter(|a| a.join("desktop/Cargo.toml").is_file()).map(|a| a.join("public")));
     }
     out
 }

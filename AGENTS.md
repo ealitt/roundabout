@@ -4,6 +4,8 @@ Roundabout turns photos, a video or an iPhone LiDAR scan of **one object** into 
 on this computer, in a browser. The MCP server in `mcp/` drives the real app, so what you do
 shows up in the person's own list of scans in that browser profile.
 
+On a computer with the desktop app, use its server instead: it is faster and needs no browser. See [desktop/AGENTS.md](desktop/AGENTS.md).
+
 ## The order that works
 
 1. `check_device`. If `gpu` is null or `software` is true, every level is slow. Stay at preview or low, and say so.

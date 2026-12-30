@@ -1,0 +1,88 @@
+# Using Roundabout for the desktop as an agent
+
+Roundabout turns photos or a video of **one object** into a 3D model on this computer. The MCP
+server works on the same list of scans as the window, so the person sees what you make there.
+
+Connect it:
+
+```json
+{ "mcpServers": { "roundabout": { "command": "/full/path/to/roundabout-cli", "args": ["mcp"] } } }
+```
+
+## The order that works
+
+1. `check_computer`. Without a graphics card Preview still takes about half a minute, and Medium and up take many minutes. Say so.
+2. `check_media` with the photo folder or the video. Under 20 sharp photos means holes.
+3. `start_build` at `preview`. Always first, even when the person asks for high.
+4. `wait_for_build`, again and again, until `state` is `ready` or `problem`. A problem comes with `advice`.
+5. `view_scan`, and look at the picture. Good numbers can still miss a side.
+6. Build higher only if `placed_share` is at least 0.9 **and** the picture is whole. Otherwise the fix is better photos, not a higher level.
+7. Ask the person for one measured length, then `edit_scan` with `length`. **Never guess a size.** Photos carry no scale.
+8. `export_scan`: `.3mf` for printing, `.obj` or `.glb` for color.
+
+Tell the person: pictures placed, closed or not, size, triangles, time.
+
+## Quality
+
+| Level | Pictures, at most | Triangles, about | Use it to |
+|---|---|---|---|
+| preview | 90 | 60,000 | Check that the photos work |
+| low | 110 | 60,000, with photo color | Judge size and shape |
+| medium | 140 | 250,000 | Print and hand in |
+| high | 200 | 1,000,000 | Keep fine detail |
+| extra | 320 | 4,000,000 | Get everything the photos hold |
+
+`list_controls` has every advanced control with its range and its value at each level; pass
+changes as `controls`. The source of truth is `crates/engine/src/quality.rs`.
+
+## Videos
+
+Frames are looked at evenly, and the sharpest of each moment stays. Blurry, burnt-out and
+standing-still moments go. `trim` limits it to part of the clip (`"3-42.5"`, in seconds).
+`fps` sets how many frames a second are looked at; leave it out unless the clip is very short.
+
+## Cutting out the object
+
+| `cut_out` | Use it when |
+|---|---|
+| left out | Something small stands on a table or the ground. The surface is found and removed without it |
+| `"auto"` | Other things end up in the model, and the object is in the middle of the photos |
+| `{ "picture": path, "on": [[0.5, 0.4]] }` | The surest way. Points are [across, down] from 0 to 1; `off` marks what is not the object |
+| `{ "words": "clay pot" }` | You know what it is, and SAM 3 is set up |
+
+Add `turntable: true` when the camera stood still and the object was turned. If a cut-out
+fails, the model is built without it and `advice` says why.
+
+**SAM 3 has Meta's own license.** Only the person can accept it, in the app (Cut out the
+object, Words) or with `roundabout-cli models get sam3` in a terminal. Never accept it for
+them, and never create the note that says they did. `"auto"` and points use SAM 2 (Apache
+2.0) and need nothing.
+
+## When it goes wrong
+
+| `code` | What to tell the person |
+|---|---|
+| `too-few` | Add photos until each part shows in at least three |
+| `no-features`, `no-matches`, `no-cameras` | More overlap, even light, a patterned cloth or newspaper under the object |
+| `no-depth` | Shiny, see-through or plain objects. Dust with powder, or use more light |
+| `photos-disagree` | The object moved between photos. Build each position on its own |
+| `no-ffmpeg` | Videos and HEIC photos need FFmpeg next to the app |
+
+## Rules
+
+- `delete_scan` and `delete_all_scans` delete for good. Only when the person asked for exactly that.
+- `export_scan` won't write over a file unless `replace` is true. Ask first.
+- One build runs at a time.
+
+## Working on the code
+
+`crates/solvers` holds parts taken from other projects, `crates/engine` everything from files
+to a finished model, `crates/app` the window, the command line and this server. Three rules
+keep it simple: every control lives in the one table in `quality.rs`; every step has an
+answer from the processor when a graphics card fails; nothing is downloaded without a click.
+
+```sh
+cargo test --profile quick                 # add ROUNDABOUT_ONNX=/path/to/libonnxruntime.so for the outline tests
+cargo run --release --bin roundabout       # the window
+cargo run --release --bin roundabout-cli -- help
+```

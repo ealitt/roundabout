@@ -81,7 +81,6 @@ impl<'a> Stack<'a> {
                         format: wgpu::TextureFormat::R8Unorm,
                         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                         view_formats: &[],
-                        texture_binding_view_dimension: None,
                     });
                     for (i, p) in photos.iter().enumerate() {
                         gpu.queue.write_texture(
@@ -181,7 +180,7 @@ impl<'a> Stack<'a> {
                                 slots.write();
                                 let begun = Instant::now();
                                 let t = gpu.queue.submit([std::mem::replace(&mut e, gpu.encoder()).finish()]);
-                                gpu.wait(t)?;
+                                gpu.wait(Some(t))?;
                                 slots.reset();
                                 gpu.learn(kind, queued, begun);
                                 queued = 0.0;
@@ -224,7 +223,7 @@ impl<'a> Stack<'a> {
                     });
                 } else {
                     let t = gpu.queue.submit([std::mem::replace(&mut e, gpu.encoder()).finish()]);
-                    gpu.wait(t)?;
+                    gpu.wait(Some(t))?;
                     slots.reset();
                     queued = 0.0;
                 }

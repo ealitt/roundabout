@@ -22,3 +22,5 @@ it came from and what was changed: `public/examples/CREDITS.md`.
 
 The rest of this project is Copyright (c) 2026 Eammon Littler, under the MIT license in `LICENSE`.
 The example sets are not part of that: they keep their own licenses.
+
+The desktop app has its own list: [`desktop/NOTICE.md`](desktop/NOTICE.md).

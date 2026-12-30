@@ -14,6 +14,12 @@ Mac, Windows and Chromebook, and nothing is uploaded.
 It comes with real scans to try: four photo sets, a phone video of a drone and an iPhone LiDAR
 scan of a chair. Who made them, and under which license: [CREDITS.md](public/examples/CREDITS.md).
 
+## On the desktop
+
+[`desktop/`](desktop/README.md) is the same idea as an app for Mac, Windows and Linux, written in
+Rust from the ground up. It is faster, takes larger sets, filters video frames, and can find the
+object from words with SAM 3, under Meta's own license. The web app doesn't use SAM 3.
+
 ## Cut out the object
 
 A busy background, a plain object, or a top no photo saw? Under **Cut out the object**, choose
@@ -53,7 +59,7 @@ Scans stay in the browser until you delete them. **Storage**, beside Your scans,
 
 ## For agents
 
-`mcp/` is an MCP server that runs whole scans. See [AGENTS.md](AGENTS.md).
+`mcp/` is an MCP server that runs whole scans in the web app. See [AGENTS.md](AGENTS.md). The desktop app has its own, faster one: [desktop/AGENTS.md](desktop/AGENTS.md).
 
 ## Credit
 

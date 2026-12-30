@@ -4,3 +4,6 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Marching cubes tables, from poisson_reconstruction"
+
+[lints.rust]
+unused = "allow"

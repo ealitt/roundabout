@@ -1,0 +1,84 @@
+//! Talks to the MCP server the way an agent does. With ROUNDABOUT_TEST_PHOTOS set to a folder
+//! of photos it also builds, looks at, sizes, exports and deletes a model.
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+struct Agent(Child, ChildStdin, BufReader<ChildStdout>, u32);
+impl Agent {
+    fn new(data: &std::path::Path) -> Agent {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_roundabout-cli")).arg("mcp").env("ROUNDABOUT_DATA", data).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let (i, o) = (c.stdin.take().unwrap(), BufReader::new(c.stdout.take().unwrap()));
+        Agent(c, i, o, 0)
+    }
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.3 += 1;
+        writeln!(self.1, "{}", json!({"jsonrpc": "2.0", "id": self.3, "method": method, "params": params})).unwrap();
+        let mut line = String::new();
+        self.2.read_line(&mut line).unwrap();
+        let v: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["id"], self.3);
+        v["result"].clone()
+    }
+    fn call(&mut self, name: &str, args: Value) -> Value {
+        self.ask("tools/call", json!({"name": name, "arguments": args}))
+    }
+    fn fine(&mut self, name: &str, args: Value) -> Value {
+        let r = self.call(name, args);
+        assert!(r["isError"].is_null(), "{name}: {r}");
+        r["structuredContent"].clone()
+    }
+    fn refused(&mut self, name: &str, args: Value, why: &str) {
+        let r = self.call(name, args);
+        let t = r["content"][0]["text"].as_str().unwrap_or("").to_string();
+        assert!(r["isError"] == true && t.contains(why), "{name}: {r}");
+    }
+}
+
+#[test]
+fn an_agent_can_find_its_way() {
+    let data = std::env::temp_dir().join(format!("roundabout-mcp-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    let mut a = Agent::new(&data);
+    assert_eq!(a.ask("initialize", json!({"protocolVersion": "2025-06-18"}))["serverInfo"]["name"], "roundabout");
+    writeln!(a.1, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
+    let tools = a.ask("tools/list", json!({}))["tools"].as_array().unwrap().len();
+    assert_eq!(tools, 14);
+    assert!(a.call("read_guide", json!({}))["content"][0]["text"].as_str().unwrap().contains("The order that works"));
+    assert_eq!(a.fine("list_controls", json!({}))["levels"].as_array().unwrap().len(), 5);
+    a.fine("check_computer", json!({}));
+    a.refused("start_build", json!({}), "needs paths");
+    a.refused("start_build", json!({"paths": ["photos"]}), "full paths");
+    a.refused("start_build", json!({"paths": ["/nowhere"], "speed": 9}), "no field called speed");
+    a.refused("get_scan", json!({"scan": "../../etc"}), "no scan called");
+    a.refused("wait_for_build", json!({"build": "build-9"}), "no build called");
+    // Nobody but the person accepts Meta's license.
+    let photo = data.join("a.jpg");
+    std::fs::write(&photo, b"not a photo").unwrap();
+    a.refused("start_build", json!({"paths": [photo], "cut_out": {"words": "red mug"}}), "You can't accept it for them");
+    let b = a.fine("start_build", json!({"paths": [photo]}))["build"].clone();
+    let end = a.fine("wait_for_build", json!({"build": b, "seconds": 20}));
+    assert_eq!((end["state"].as_str(), end["problem"]["code"].as_str()), (Some("problem"), Some("unreadable")), "{end}");
+
+    if let Some(photos) = std::env::var_os("ROUNDABOUT_TEST_PHOTOS") {
+        let photos = photos.to_string_lossy().into_owned();
+        assert!(a.fine("check_media", json!({"paths": [photos]}))["sharp_photos"].as_u64().unwrap() > 20);
+        let b = a.fine("start_build", json!({"paths": [photos], "name": "Hound", "controls": {"frames": 40}}))["build"].clone();
+        a.refused("start_build", json!({"paths": [photos]}), "still running");
+        let end = (0..6).map(|_| a.fine("wait_for_build", json!({"build": b}))).find(|r| r["state"] != "running").expect("still going");
+        assert_eq!(end["state"], "ready", "{end}");
+        let id = end["report"]["scan"].clone();
+        assert!(end["report"]["closed"] == true && end["report"]["placed_share"].as_f64().unwrap() > 0.8);
+        assert_eq!(a.call("view_scan", json!({"scan": id}))["content"][0]["type"], "image");
+        let sized = a.fine("edit_scan", json!({"scan": id, "length": {"axis": "z", "mm": 80}, "crop": {"min": [0, 0, 0.2], "max": [1, 1, 1]}}));
+        assert!((sized["size"][2].as_f64().unwrap() - 80.0).abs() < 0.5 && sized["closed"] == true, "{sized}");
+        let to = data.join("hound.3mf");
+        a.fine("export_scan", json!({"scan": id, "path": to}));
+        a.refused("export_scan", json!({"scan": id, "path": to}), "already there");
+        a.fine("delete_scan", json!({"scan": id}));
+        assert!(a.fine("list_scans", json!({}))["scans"].as_array().unwrap().is_empty());
+    }
+    drop(a.1);
+    a.0.wait().unwrap();
+    std::fs::remove_dir_all(data).unwrap();
+}
