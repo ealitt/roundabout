@@ -29,7 +29,7 @@ jobs:
         # The Intel Mac builds an app for each kind of Mac, and tries the Intel one. An Apple
         # silicon Mac tries its own only when asked for: GitHub often has none free.
         include: ${{ fromJSON(inputs.apple_silicon
-          && '[{"os":"macos-15","name":"apple-silicon-test","pack":true}]'
+          && '[{"os":"macos-26","name":"apple-silicon-test","pack":true}]'
           || '[{"os":"macos-15-intel","name":"mac","pack":true},{"os":"windows-latest","name":"windows","pack":true},{"os":"ubuntu-22.04","name":"linux","pack":true}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60

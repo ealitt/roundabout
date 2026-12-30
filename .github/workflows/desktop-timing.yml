@@ -9,7 +9,7 @@ on:
         default: none none
       mac:
         description: Which Mac (macos-15 often has none free)
-        default: macos-14
+        default: macos-26
 permissions:
   contents: read
 jobs:

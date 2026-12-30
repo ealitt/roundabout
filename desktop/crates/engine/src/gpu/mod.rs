@@ -320,7 +320,7 @@ impl Gpu {
 
     /// How many units of this kind of work fit in one job, from what earlier ones took.
     pub fn ration(&self, kind: &'static str, first: f64) -> f64 {
-        self.speed.lock().unwrap().get(kind).map_or(first, |s| s * if tuning("long") { 3.0 * JOB } else { JOB })
+        self.speed.lock().unwrap().get(kind).map_or(first, |s| s * JOB)
     }
     pub fn learn(&self, kind: &'static str, units: f64, since: Instant) {
         let now = units / since.elapsed().as_secs_f64().max(1e-4);

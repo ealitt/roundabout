@@ -57,9 +57,8 @@ struct Ctrl {
 fn code(half: bool, plan: &Plan, sources: usize) -> String {
     let Plan { radius, step, thorough, .. } = plan;
     let reach = radius / step * step;
-    let cost = if half && super::tuning("halfcosts") { "f16" } else { "f32" };
     format!(
-        "{}alias Cost = {cost};\nconst REACH = {reach};\nconst STEP = {step};\nconst WINDOW = {}u;\nconst MAX_SRC = {sources}u;\nconst ACMH = {thorough};\n{}",
+        "{}const REACH = {reach};\nconst STEP = {step};\nconst WINDOW = {}u;\nconst MAX_SRC = {sources}u;\nconst ACMH = {thorough};\n{}",
         if half { "enable f16;\nalias Kept = f16;\n" } else { "alias Kept = f32;\n" },
         plan.samples(),
         include_str!("../shaders/depth.wgsl"),

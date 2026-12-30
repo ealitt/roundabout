@@ -4,7 +4,7 @@
 // in red-black sweeps, and is refined by ever smaller changes. The view selection is ACMH's
 // (Xu and Tao 2019), or the mean of the best K photos.
 
-// In front of this go, from gpu/depth.rs: Kept and Cost (kinds of numbers), REACH and STEP of
+// In front of this go, from gpu/depth.rs: Kept (the kind of number), REACH and STEP of
 // the window, WINDOW (its samples), MAX_SRC (photos compared), ACMH (which way to sweep).
 
 const PI : f32 = 3.14159265359;
@@ -257,7 +257,7 @@ fn regionOffset(r : u32, k : u32) -> vec2<i32> {
 }
 
 // Per-source photometric costs of one hypothesis (INVALID → the max cost 2).
-fn sourceCosts(u : u32, v : u32, depth : f32, n : vec3<f32>, out : ptr<function, array<Cost, MAX_SRC>>) {
+fn sourceCosts(u : u32, v : u32, depth : f32, n : vec3<f32>, out : ptr<function, array<f32, MAX_SRC>>) {
   let ns = min(params.nSrc, MAX_SRC);
   for (var s = 0u; s < ns; s = s + 1u) {
     var c = 2.0;
@@ -265,14 +265,14 @@ fn sourceCosts(u : u32, v : u32, depth : f32, n : vec3<f32>, out : ptr<function,
       c = planeCost(s, u, v, depth, n);
       if (c >= INVALID_THRESH) { c = 2.0; }
     }
-    (*out)[s] = Cost(c);
+    (*out)[s] = c;
   }
 }
 
-fn weightedCost(c : ptr<function, array<Cost, MAX_SRC>>, w : ptr<function, array<f32, MAX_SRC>>) -> f32 {
+fn weightedCost(c : ptr<function, array<f32, MAX_SRC>>, w : ptr<function, array<f32, MAX_SRC>>) -> f32 {
   let ns = min(params.nSrc, MAX_SRC);
   var sw = 0.0; var sc = 0.0;
-  for (var s = 0u; s < ns; s = s + 1u) { sw += (*w)[s]; sc += (*w)[s] * f32((*c)[s]); }
+  for (var s = 0u; s < ns; s = s + 1u) { sw += (*w)[s]; sc += (*w)[s] * (*c)[s]; }
   return select(2.0, sc / sw, sw > 0.0);
 }
 
@@ -329,9 +329,9 @@ fn acmhSweep(u : u32, v : u32, i : u32) {
   }
 
   // 2. The cost matrix, then the view weights (eqs. 2–5).
-  var C : array<array<Cost, MAX_SRC>, 9>;
+  var C : array<array<f32, MAX_SRC>, 9>;
   for (var h = 0u; h < nh; h = h + 1u) {
-    var row : array<Cost, MAX_SRC>;
+    var row : array<f32, MAX_SRC>;
     sourceCosts(u, v, hD[h], hN[h], &row);
     C[h] = row;
   }
@@ -343,7 +343,7 @@ fn acmhSweep(u : u32, v : u32, i : u32) {
   for (var s = 0u; s < ns; s = s + 1u) {
     var good = 0u; var bad = 0u; var sumImp = 0.0;
     for (var h = 1u; h < nh; h = h + 1u) {
-      let c = f32(C[h][s]);
+      let c = C[h][s];
       if (c < tau) { good = good + 1u; sumImp += exp(-c * c / (2.0 * ACMH_BETA * ACMH_BETA)); }
       if (c > ACMH_BAD) { bad = bad + 1u; }
     }
@@ -361,7 +361,7 @@ fn acmhSweep(u : u32, v : u32, i : u32) {
     // pixel on that one view alone.
     for (var s = 0u; s < ns; s = s + 1u) {
       var m = 2.0;
-      for (var h = 0u; h < nh; h = h + 1u) { m = min(m, f32(C[h][s])); }
+      for (var h = 0u; h < nh; h = h + 1u) { m = min(m, C[h][s]); }
       let isPrev = select(0.0, 1.0, s == prev);
       w[s] = (isPrev + 1.0) * exp(-m * m / (2.0 * ACMH_BETA * ACMH_BETA));
     }
