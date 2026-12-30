@@ -202,6 +202,30 @@ pub fn fuse(maps: &mut [Option<Map>], photos: &[Flat], tasks: &[Task], focus: &F
     Ok(out)
 }
 
+/// The share of points near the focus that several photos look right through. High when the
+/// object moved between photos: every position then has photos that see nothing there.
+pub fn seen_through(maps: &[Option<Map>], photos: &[Flat], cloud: &Cloud, focus: &Focus) -> f64 {
+    let near = (focus.radius * 0.6).powi(2);
+    let some: Vec<V3> = cloud.pos.iter().map(|p| p.map(|v| v as f64)).filter(|p| dot(p, p) < near).collect();
+    let some: Vec<V3> = some.iter().step_by((some.len() / 6000).max(1)).map(|p| add(p, &focus.center)).collect();
+    let through = some.par_iter().filter(|at| {
+        let (mut on, mut past) = (0, 0);
+        for (m, q) in maps.iter().zip(photos) {
+            let Some(m) = m else { continue };
+            let c = add(&mul(&q.pose.r, at), &q.pose.t);
+            let (u, v) = ((q.f as f64 * c[0] / c[2] + q.cx as f64).round(), (q.f as f64 * c[1] / c[2] + q.cy as f64).round());
+            if c[2] <= 0.0 || u < 0.0 || v < 0.0 || u >= q.w as f64 || v >= q.h as f64 {
+                continue;
+            }
+            let d = m.depth[v as usize * q.w + u as usize] as f64;
+            on += (d > 0.0 && (d - c[2]).abs() < c[2] * 0.015) as usize;
+            past += (d > c[2] + focus.radius * 0.1) as usize;
+        }
+        past >= 2 && past * 2 > on
+    });
+    through.count() as f64 / some.len().max(1) as f64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -36,7 +36,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -61,7 +61,7 @@ jobs:
       # only what reading photos and videos takes.
       - name: FFmpeg for Mac
         if: runner.os == 'macOS'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         id: ffmpeg
         with:
           path: desktop/ffmpeg-mac
@@ -82,6 +82,11 @@ jobs:
             --enable-filter=fps,scale,select,format,hwdownload,transpose,hflip,vflip,rotate,null,xstack,crop,copy,setpts
           make -j3
           cp ffmpeg COPYING.LGPLv2.1 ../ffmpeg-mac/
+      - if: runner.os == 'macOS' && steps.ffmpeg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: desktop/ffmpeg-mac
+          key: ffmpeg-${{ matrix.name }}-${{ env.FFMPEG }}-1
       - if: runner.os == 'macOS'
         run: cp ffmpeg-mac/ffmpeg out/ && cp ffmpeg-mac/COPYING.LGPLv2.1 out/licenses/FFmpeg-LGPL.txt
       - name: FFmpeg for Windows and Linux
@@ -118,6 +123,16 @@ jobs:
           name: screens-${{ matrix.name }}
           path: shots
           if-no-files-found: ignore
+
+      # Also after a failed test, so that the next run starts from here.
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: cargo-${{ matrix.name }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
 
       - name: Pack for Mac
         if: runner.os == 'macOS'

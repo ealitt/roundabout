@@ -353,6 +353,9 @@ fn report((e, s): &(Entry, Scan)) -> Value {
     if e.facts.shell {
         advice.push("Large parts were never seen, so this is a hollow wall, not a solid. Take photos of the missing sides.".into());
     }
+    if e.facts.moved {
+        advice.push(roundabout_engine::model::MOVED.into());
+    }
     if let Some(w) = &e.facts.cut_missed {
         advice.push(format!("Built without the cut-out. {w}"));
     }

@@ -386,7 +386,7 @@ pub fn close(mut m: Mesh, base: bool, open: bool) -> (Mesh, bool) {
     if base {
         m = solid::cut_plane(&m, up, 0.0, true).0;
     }
-    (solid::drop_crumbs(&m, 0.03), false)
+    (solid::drop_specks(&solid::drop_crumbs(&m, 0.03), 0.04), false)
 }
 
 /// Corners without a color take the color of the surface around them.

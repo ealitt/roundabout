@@ -59,7 +59,13 @@ pub struct Facts {
     /// Why there is no cut-out although one was asked for.
     #[serde(default)]
     pub cut_missed: Option<String>,
+    /// Photos look right through parts that others show: the object was probably moved or
+    /// turned over between them.
+    #[serde(default)]
+    pub moved: bool,
 }
+/// What to tell someone whose photos show the object in two positions.
+pub const MOVED: &str = "The photos show the object in more than one position. If you turned it over partway, build each position on its own.";
 
 pub struct Scan {
     /// Upright, base at z = 0, in the scan's own units.

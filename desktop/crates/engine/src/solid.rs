@@ -121,6 +121,19 @@ pub fn compact(m: &Mesh, tri: Vec<Tri>) -> Mesh {
 
 /// Keeps the pieces with at least `share` of the largest piece's triangles.
 pub fn drop_crumbs(m: &Mesh, share: f64) -> Mesh {
+    keep_large(m, share, |_| 1.0)
+}
+/// The same by what each piece holds, for closed meshes: a speck of noise can have many
+/// triangles and still hold next to nothing.
+pub fn drop_specks(m: &Mesh, share: f64) -> Mesh {
+    let o = m.pos.first().map_or([0.0; 3], |p| p.map(|v| v as f64));
+    let at = |i: u32| std::array::from_fn::<f64, 3, _>(|k| m.pos[i as usize][k] as f64 - o[k]);
+    keep_large(m, share, |t| {
+        let [a, b, c] = t.map(at);
+        a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])
+    })
+}
+fn keep_large(m: &Mesh, share: f64, worth: impl Fn([u32; 3]) -> f64) -> Mesh {
     let mut parent: Vec<u32> = (0..m.pos.len() as u32).collect();
     fn find(p: &mut [u32], mut i: u32) -> u32 {
         while p[i as usize] != i {
@@ -136,11 +149,14 @@ pub fn drop_crumbs(m: &Mesh, share: f64) -> Mesh {
             parent[b as usize] = a;
         }
     }
-    let mut size: Map<u32, usize> = Map::default();
+    let mut size: Map<u32, f64> = Map::default();
     let root: Vec<u32> = m.tri.iter().map(|t| find(&mut parent, t[0])).collect();
-    root.iter().for_each(|r| *size.entry(*r).or_default() += 1);
-    let top = size.values().max().copied().unwrap_or(0) as f64;
-    compact(m, m.tri.iter().zip(&root).filter(|(_, r)| size[r] as f64 >= top * share).map(|(t, _)| *t).collect())
+    m.tri.iter().zip(&root).for_each(|(t, r)| *size.entry(*r).or_default() += worth(*t));
+    let top = size.values().fold(0.0, |a: f64, b| a.max(*b));
+    if top <= 0.0 {
+        return m.clone();
+    }
+    compact(m, m.tri.iter().zip(&root).filter(|(_, r)| size[r] >= top * share).map(|(t, _)| *t).collect())
 }
 
 /// Keeps the part of a mesh where n · p ≥ d. With `close`, the cut gets flat faces.

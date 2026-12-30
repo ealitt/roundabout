@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gathers what a release needs besides our own programs: ONNX Runtime from PyPI and SAM 2.1
 from public/models. FFmpeg is put in place by the workflow. Usage: collect.py OUT_DIR"""
-import pathlib, platform, shutil, subprocess, sys, tempfile, zipfile
+import io, pathlib, platform, shutil, subprocess, sys, tempfile, zipfile
 
 here = pathlib.Path(__file__).resolve().parent
 root = here.parent.parent
@@ -12,7 +12,8 @@ system = platform.system()
 package, version = ('onnxruntime-directml', '1.23.0') if system == 'Windows' else ('onnxruntime', '1.23.2')
 with tempfile.TemporaryDirectory() as t:
     subprocess.run([sys.executable, '-m', 'pip', 'download', '--no-deps', '--only-binary=:all:', '-d', t, f'{package}=={version}'], check=True)
-    wheel = zipfile.ZipFile(next(pathlib.Path(t).glob('*.whl')))
+    file = next(pathlib.Path(t).glob('*.whl'))
+    wheel = zipfile.ZipFile(io.BytesIO(file.read_bytes()))  # not kept open, or Windows can't delete it
     names = wheel.namelist()
     wanted = {
         'Windows': lambda n: n.endswith(('capi/onnxruntime.dll', 'capi/onnxruntime_providers_shared.dll', 'capi/DirectML.dll')),
@@ -20,7 +21,7 @@ with tempfile.TemporaryDirectory() as t:
         'Linux': lambda n: '/capi/libonnxruntime.so' in n,
     }[system]
     found = [n for n in names if wanted(n)]
-    assert found, f'no library in {wheel.filename}: ' + ', '.join(n for n in names if 'capi/' in n)
+    assert found, f'no library in {file.name}: ' + ', '.join(n for n in names if 'capi/' in n)
     for n in found:
         name = pathlib.PurePosixPath(n).name
         if system == 'Darwin':

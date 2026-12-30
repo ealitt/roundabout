@@ -246,7 +246,7 @@ impl App {
                     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, it.use_it, &name));
                     ui.painter().rect_filled(rect, 6, p.stage);
                     if let Some(t) = &it.picture {
-                        let s = t.size_vec2();
+                        let s = t.resolution_vec2();
                         let k = (rect.width() / s.x).max(rect.height() / s.y);
                         let uv = Rect::from_center_size(pos2(0.5, 0.5), vec2(rect.width() / (s.x * k), rect.height() / (s.y * k)));
                         egui::Image::new((t.id(), rect.size())).uv(uv).corner_radius(6).tint(if it.use_it { Color32::WHITE } else { Color32::from_white_alpha(70) }).paint_at(ui, rect);
@@ -320,7 +320,7 @@ impl App {
             return;
         };
         let room = ui.available_size() - vec2(16.0, 24.0);
-        let s = t.size_vec2();
+        let s = t.resolution_vec2();
         let k = (room.x / s.x).min(room.y / s.y);
         let (rect, r) = ui.allocate_exact_size(s * k, Sense::click());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Picture to click on"));

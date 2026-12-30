@@ -1,7 +1,7 @@
 //! One build, from files to a finished model.
 use crate::depth::{self, Plan};
 use crate::ffmpeg::{self, Range};
-use crate::fuse::{fuse, Agree, Cloud};
+use crate::fuse::{fuse, seen_through, Agree, Cloud};
 use crate::gpu::Gpu;
 use crate::job::{trouble, Job, Snapshot};
 use crate::model::{Edits, Eye, Facts, Scan};
@@ -183,6 +183,9 @@ fn show(job: &Job, cloud: &Cloud, focus: &Focus, cams: &[Cam]) {
     });
 }
 
+/// Sets photographed in one position stay under 7%; one that was turned over partway had 17%.
+const MOVED: f64 = 0.1;
+
 pub struct Built {
     pub scan: Scan,
     pub sorted: Sorted,
@@ -291,6 +294,8 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
         }
         Ok(c)
     })?;
+    let through = seen_through(&maps, &flats, &cloud, &focus);
+    job.log(format!("{:.1}% of the points are seen through by other photos", through * 100.0));
     drop(maps);
     drop(flats);
     job.log(format!("{} points", cloud.len()));
@@ -365,6 +370,7 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
         closed: check.closed,
         device,
         cut_missed: missed,
+        moved: through > MOVED,
     };
     job.log(format!("Done in {:.1} s: {} triangles, closed: {}", facts.seconds, facts.triangles, facts.closed));
     Ok(Built { scan: Scan { solid: mesh, wrapped, eyes, facts, edits: Edits::default() }, sorted })

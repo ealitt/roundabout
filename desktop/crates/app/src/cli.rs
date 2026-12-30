@@ -362,6 +362,9 @@ fn build(a: Args) -> Result<()> {
         if let Some(why) = &f.cut_missed {
             println!("Without the cut-out: {why}");
         }
+        if f.moved {
+            println!("{}", roundabout_engine::model::MOVED);
+        }
         files.iter().for_each(|p| println!("{}", p.display()));
     }
     Ok(())

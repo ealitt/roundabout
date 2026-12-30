@@ -122,7 +122,7 @@ pub fn main_button(ui: &mut Ui, text: &str, wide: bool, enabled: bool) -> Respon
 /// A box over the window.
 pub fn modal<T>(ctx: &egui::Context, id: &str, add: impl FnOnce(&mut Ui) -> T) -> egui::ModalResponse<T> {
     let f = egui::Frame::popup(&ctx.global_style()).inner_margin(22).corner_radius(12);
-    egui::Modal::new(egui::Id::new(id)).frame(f).show(ctx, add)
+    egui::Modal::new(egui::Id::unique(id)).frame(f).show(ctx, add)
 }
 pub fn button(ui: &mut Ui, text: &str) -> Response {
     ui.button(text)

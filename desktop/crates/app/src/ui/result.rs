@@ -27,7 +27,7 @@ impl App {
             };
             let r = v.ui(ui, size, "3D model. Drag to turn it, scroll to come closer");
             let corner = r.rect.left_top() + vec2(16.0, 16.0);
-            egui::Area::new(egui::Id::new("over")).fixed_pos(corner).order(egui::Order::Middle).show(ui.ctx(), |ui| {
+            egui::Area::new(egui::Id::unique("over")).fixed_pos(corner).order(egui::Order::Middle).show(ui.ctx(), |ui| {
                 ui.horizontal(|ui| {
                     if ui.button(if v.shape_only { "Show color" } else { "Show shape only" }).clicked() {
                         v.shape_only = !v.shape_only;
@@ -59,6 +59,9 @@ impl App {
             notes.push("Large parts were never seen, so this is a hollow wall and not a solid. Photos of the missing sides fix it.".into());
         } else if !f.closed {
             notes.push("The surface has small gaps. Most slicers close them.".into());
+        }
+        if f.moved {
+            notes.push(roundabout_engine::model::MOVED.into());
         }
         if f.placed * 10 < f.used * 8 {
             notes.push("Many pictures found no place. More overlap between them helps more than a higher quality.".into());
