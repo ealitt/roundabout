@@ -95,6 +95,8 @@ fn trial(mut s: Session) -> Result<(Session, f64)> {
 impl Reader {
     fn open(path: &std::path::Path, card: bool) -> Result<Reader> {
         let now = open(path)?;
+        // An Intel Mac has nothing that Core ML is quick on, and trying it takes minutes.
+        let card = card && !cfg!(all(target_os = "macos", target_arch = "x86_64"));
         let coming = card.then(|| {
             let (tell, coming) = mpsc::channel();
             let path = path.to_path_buf();
