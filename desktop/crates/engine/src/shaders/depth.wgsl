@@ -179,35 +179,38 @@ fn planeCost(si : u32, u : u32, v : u32, depth : f32, n : vec3<f32>) -> f32 {
   return 1.0 - clamp(cov / sqrt(winVar * vs), -1.0, 1.0);
 }
 
-// Aggregate cost over the best-K *valid* source views (robust to occlusion).
-// No-measurement sources (INVALID sentinel) are compacted out before selection,
-// so a source whose footprint doesn't cover the pixel can't floor the cost.
-fn aggCost(u : u32, v : u32, depth : f32, n : vec3<f32>) -> f32 {
+// The mean cost of the best K photos that measure this pixel. A photo without a measurement
+// (INVALID) doesn't count. It stops as soon as the plane can't score below `beat` any more,
+// even if every photo still to come were perfect: most planes tried are bad, so that is most
+// of the work.
+fn aggCost(u : u32, v : u32, depth : f32, n : vec3<f32>, beat : f32) -> f32 {
   if (depth <= 0.0) { return 2.0; }
   let ns = min(params.nSrc, MAX_SRC);
-  if (ns == 0u) { return 2.0; }
-  var costs : array<f32, 16>;
-  var nv = 0u;
+  let best = clamp(params.bestK, 1u, 4u);
+  var low = vec4<f32>(1e30); // the lowest so far, in order
+  var kept = 0u;
   for (var s = 0u; s < ns; s = s + 1u) {
+    let left = ns - s;
+    if (left < best && kept > 0u) {
+      let sure = min(kept, best - left);
+      var sum = 0.0;
+      for (var a = 0u; a < sure; a = a + 1u) { sum += low[a]; }
+      if (sum >= beat * f32(sure + left)) { return 2.0; }
+    }
     let c = planeCost(s, u, v, depth, n);
-    if (c < INVALID_THRESH) {
-      costs[nv] = c; nv = nv + 1u;
+    if (c >= INVALID_THRESH) { continue; }
+    var x = c;
+    for (var a = 0u; a < best; a = a + 1u) {
+      let y = low[a];
+      low[a] = min(x, y);
+      x = max(x, y);
     }
+    kept = min(kept + 1u, best);
   }
-  if (nv == 0u) { return 2.0; } // no source measured this pixel
-
-  let k = min(max(params.bestK, 1u), nv);
+  if (kept == 0u) { return 2.0; }
   var sum = 0.0;
-  // Partial selection sort over the valid prefix: pull the k smallest to front.
-  for (var a = 0u; a < k; a = a + 1u) {
-    var mi = a;
-    for (var b = a + 1u; b < nv; b = b + 1u) {
-      if (costs[b] < costs[mi]) { mi = b; }
-    }
-    let tmp = costs[a]; costs[a] = costs[mi]; costs[mi] = tmp;
-    sum = sum + costs[a];
-  }
-  return sum / f32(k);
+  for (var a = 0u; a < kept; a = a + 1u) { sum += low[a]; }
+  return sum / f32(kept);
 }
 
 // ── ACMH (Xu & Tao, CVPR 2019) ───────────────────────────────────────────────
@@ -270,6 +273,24 @@ fn weightedCost(c : ptr<function, array<f32, 16>>, w : ptr<function, array<f32, 
   var sw = 0.0; var sc = 0.0;
   for (var s = 0u; s < ns; s = s + 1u) { sw += (*w)[s]; sc += (*w)[s] * (*c)[s]; }
   return select(2.0, sc / sw, sw > 0.0);
+}
+
+// The photos that have a say for this pixel, the weightiest first.
+struct Say { count : u32, sum : f32, id : array<u32, 16>, w : array<f32, 16> };
+
+// weightedCost of a plane that is only of use below `beat`: photos without weight aren't
+// looked at, and it stops as soon as `beat` is out of reach. A random plane mostly fails
+// at the first photo.
+fn costBelow(u : u32, v : u32, depth : f32, n : vec3<f32>, say : ptr<function, Say>, beat : f32) -> f32 {
+  if (depth <= 0.0) { return 2.0; }
+  let most = beat * (*say).sum * 1.00001;
+  var sum = 0.0;
+  for (var a = 0u; a < (*say).count; a = a + 1u) {
+    let c = planeCost((*say).id[a], u, v, depth, n);
+    sum += (*say).w[a] * min(c, 2.0);
+    if (sum > most) { return 2.0; }
+  }
+  return sum / (*say).sum;
 }
 
 fn acmhSweep(u : u32, v : u32, i : u32) {
@@ -374,12 +395,19 @@ fn acmhSweep(u : u32, v : u32, i : u32) {
   var pD = array<f32, 6>(dRand, bestD, dRand, dPert, bestD, dPert);
   var pN = array<vec3<f32>, 6>(bestN, nRand, nRand, bestN, nPert, nPert);
   let d0 = bestD; let n0 = bestN;
-  var cr : array<f32, 16>;
+  var say : Say;
+  say.count = 0u; say.sum = 0.0;
+  if (top < ns) { say.id[0] = top; say.w[0] = w[top]; say.sum = w[top]; say.count = 1u; }
+  for (var s = 0u; s < ns; s = s + 1u) {
+    if (s == top || w[s] <= 0.0) { continue; }
+    say.id[say.count] = s; say.w[say.count] = w[s];
+    say.sum += w[s]; say.count = say.count + 1u;
+  }
+  if (say.count == 0u) { return; }
   for (var k = 0u; k < 6u; k = k + 1u) {
     let dk = select(pD[k], d0, k == 1u || k == 4u);
     let nk = select(pN[k], n0, k == 0u || k == 3u);
-    sourceCosts(u, v, dk, nk, &cr);
-    let c = weightedCost(&cr, &w);
+    let c = costBelow(u, v, dk, nk, &say, bestC);
     if (c < bestC) { bestC = c; bestD = dk; bestN = nk; }
   }
 
@@ -427,13 +455,13 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     var n0 = randNormal(&rng, ray);
     if (dot(seedN, ray) < 0.0) { n0 = seedN; }
     state[i]   = vec4<f32>(d0, n0.x, n0.y, n0.z);
-    costBuf[i] = aggCost(u, v, d0, n0);
+    costBuf[i] = aggCost(u, v, d0, n0, 1e30);
     return;
   }
 
   // mode 2, after the last sweep: the plain cost of the final plane, which the filter reads.
   if (ctrl.mode == 2u) {
-    costBuf[i] = aggCost(u, v, state[i].x, state[i].yzw);
+    costBuf[i] = aggCost(u, v, state[i].x, state[i].yzw, 1e30);
     return;
   }
 
@@ -469,7 +497,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     if (abs(denom) < 1e-9) { continue; }
     let candD = dPlane / denom;
     if (candD <= params.depthMin || candD >= params.depthMax) { continue; }
-    let c = aggCost(u, v, candD, candN);
+    let c = aggCost(u, v, candD, candN, bestC);
     if (c < bestC) { bestC = c; bestD = candD; bestN = candN; }
   }
 
@@ -482,16 +510,16 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   // (a) current depth + random new normal.
   let ray = rayAt(u, v);
   let randN = randNormal(&rng, ray);
-  let ca = aggCost(u, v, bestD, randN);
+  let ca = aggCost(u, v, bestD, randN, bestC);
   if (ca < bestC) { bestC = ca; bestN = randN; }
   // (b) current normal + perturbed depth.
   let pertDonly = clamp(bestD + (randf(&rng) * 2.0 - 1.0) * dspan, params.depthMin, params.depthMax);
-  let cb = aggCost(u, v, pertDonly, bestN);
+  let cb = aggCost(u, v, pertDonly, bestN, bestC);
   if (cb < bestC) { bestC = cb; bestD = pertDonly; }
   // (c) joint perturbation.
   let pertD = clamp(bestD + (randf(&rng) * 2.0 - 1.0) * dspan, params.depthMin, params.depthMax);
   let pertN = perturbNormal(&rng, bestN, ray, shrink);
-  let pc = aggCost(u, v, pertD, pertN);
+  let pc = aggCost(u, v, pertD, pertN, bestC);
   if (pc < bestC) { bestC = pc; bestD = pertD; bestN = pertN; }
 
   state[i]   = vec4<f32>(bestD, bestN.x, bestN.y, bestN.z);
