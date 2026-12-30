@@ -3,7 +3,7 @@
 Photos or a video of a small object in, a closed 3D model out. For Mac, Windows and Linux,
 written in Rust. Everything runs on your computer, on its graphics card where there is one.
 
-![The model screen on the desktop, with a stone hound scanned from 67 phone photos. Photos: Ascott Hound by Daniel Pett, CC BY 4.0](../docs/images/desktop.png)
+![The model screen on the desktop, with a stone hound scanned from 63 of its 65 phone photos and the log open. Photos: Ascott Hound by Daniel Pett, CC BY 4.0](../docs/images/desktop.png)
 
 ## Get it
 
