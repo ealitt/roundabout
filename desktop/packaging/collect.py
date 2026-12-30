@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Gathers what a release needs besides our own programs: ONNX Runtime from PyPI and SAM 2.1
-from public/models. FFmpeg is put in place by the workflow. Usage: collect.py OUT_DIR"""
+"""Gathers what a release needs besides our own programs: ONNX Runtime from PyPI, SAM 2.1 from
+public/models and the example scans from public/examples. FFmpeg is put in place by the
+workflow. Usage: collect.py OUT_DIR"""
 import io, pathlib, platform, shutil, subprocess, sys, tempfile, zipfile
 
 here = pathlib.Path(__file__).resolve().parent
@@ -61,3 +62,11 @@ for f, to in (
     (desktop / 'AGENTS.md', '../AGENTS.md'),
 ):
     shutil.copy(f, notices / to)
+# The examples with their credits. A phone scan gives only its photos, since depth isn't read here.
+examples = root / 'public' / 'examples'
+shutil.copytree(examples, out / 'examples', ignore=shutil.ignore_patterns('*.zip'), dirs_exist_ok=True)
+for z in examples.glob('*/*.zip'):
+    with zipfile.ZipFile(z) as f:
+        for n in f.namelist():
+            if n.endswith('.jpg'):
+                (out / 'examples' / z.parent.name / n.rsplit('/', 1)[-1]).write_bytes(f.read(n))

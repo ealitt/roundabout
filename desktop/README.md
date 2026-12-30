@@ -8,12 +8,12 @@ written in Rust. Everything runs on your computer, on its graphics card where th
 ## Get it
 
 **[Download the newest version](https://github.com/ealitt/roundabout/releases/latest)** for Mac, Windows or
-Linux. No account is needed. That page also says what is new and what isn't tested yet. FFmpeg and SAM 2
-come with it.
+Linux. No account is needed. That page also says which file is yours, what is new and what isn't tested
+yet. FFmpeg, SAM 2 and six example scans come with it.
 
 The app isn't signed with a paid developer account, so your computer warns you the first time:
 
-- **Mac:** open Roundabout and close the warning. Then open **System Settings > Privacy & Security**,
+- **Mac:** drag Roundabout onto Applications, open it there and close the warning. Then open **System Settings > Privacy & Security**,
   scroll down and press **Open Anyway**.
 - **Windows:** on the blue screen, press **More info**, then **Run anyway**.
 - **Linux:** unpack it and run `roundabout/roundabout`. Vulkan drivers make it faster.
@@ -29,6 +29,9 @@ If cutting out the object doesn't work on Windows, install Microsoft's
    background gets in the way: by itself, by clicking on it, or in words.
 3. **Model**: set the size from one measurement, turn it upright, export 3MF, STL, OBJ, GLB or PLY.
 
+Click a picture to see it large, and use the left and right keys to go through the set. The tick on
+each one leaves it out.
+
 **Basic** shows that and nothing more. **Advanced** adds crop, scene options, the graphics card and
 every control behind the quality levels.
 
@@ -36,12 +39,18 @@ Outlining by itself and by clicking uses SAM 2. Words need SAM 3, which has
 [Meta's own license](assets/SAM_LICENSE.txt): the app shows it, and downloads the model (about
 0.9 GB) only after you accept it.
 
+The cog opens the **settings**: light or dark, the toolbar on the left or the right, what to work on, and
+**Show the log**, which lists every step with its time and memory. Copy it from there when something goes
+wrong. It is also kept as `log.txt` in the folder of your scans.
+
 iPhone LiDAR files are read by the [web app](../README.md), not by this one yet.
 
 ## How it is fast
 
 - Depth is measured on any graphics card through Vulkan, Metal or DirectX 12, in small pieces so the
   screen stays smooth. Without a card, every step runs on all processor cores.
+- The app for Apple silicon is built for its processor, and its graphics chip works with half-size numbers
+  where that changes nothing in the result.
 - A quick look finds which pictures belong together, and only those are compared in full.
 - The surface builder works in blocks, only near the surface, on all cores.
 - SAM runs on Core ML on Apple silicon, and on the processor elsewhere. With a DirectML or CUDA build of
@@ -57,5 +66,8 @@ cargo test --profile quick                  # everything, window included
 
 For videos, have `ffmpeg` on the path. For outlines, run `python packaging/collect.py out` after
 `npm run get-models` in the parent folder, and point `ROUNDABOUT_ONNX` at the library in `out`.
+
+To hand out a new version, change it in `Cargo.toml` and in `packaging/release-notes.md`, wait for the
+**Desktop app** run to pass, and then run **Release the desktop app** under Actions.
 
 `roundabout-cli mcp` serves agents. See [AGENTS.md](AGENTS.md). Licenses: [NOTICE.md](NOTICE.md).

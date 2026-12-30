@@ -1,6 +1,5 @@
 # Builds and tests Roundabout for the desktop on Mac, Windows and Linux. The finished apps are
-# kept with each run. To hand them out, press "Run workflow" and tick "Make a release": that
-# puts them on a draft release, which nobody sees until you publish it.
+# kept with each run. To hand them out, run "Release the desktop app" (desktop-release.yml).
 name: Desktop app
 on:
   push:
@@ -8,12 +7,8 @@ on:
     paths: ['desktop/**', 'shared/**', '!desktop/**.md', '.github/workflows/desktop.yml']
   workflow_dispatch:
     inputs:
-      release:
-        description: Make a release (a draft, until you publish it)
-        type: boolean
-        default: false
       apple_silicon:
-        description: Only run the tests, on an Apple silicon Mac
+        description: Only test and time it, on an Apple silicon Mac
         type: boolean
         default: false
 permissions:
@@ -24,18 +19,20 @@ concurrency:
 env:
   FFMPEG: '8.1'
   DXC: v1.8.2505.1
+  # Every Apple silicon Mac has at least an M1.
+  CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: -C target-cpu=apple-m1
 jobs:
   app:
     strategy:
       fail-fast: false
       matrix:
-        # The Intel Mac builds one app for both kinds of Mac. An Apple silicon one only tests,
-        # and only when asked for: GitHub often has none free, and the run would fail.
+        # The Intel Mac builds an app for each kind of Mac, and tries the Intel one. An Apple
+        # silicon Mac tries its own only when asked for: GitHub often has none free.
         include: ${{ fromJSON(inputs.apple_silicon
-          && '[{"os":"macos-15","name":"apple-silicon-test","pack":false}]'
+          && '[{"os":"macos-15","name":"apple-silicon-test","pack":true}]'
           || '[{"os":"macos-15-intel","name":"mac","pack":true},{"os":"windows-latest","name":"windows","pack":true},{"os":"ubuntu-22.04","name":"linux","pack":true}]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.apple_silicon && 90 || 60 }}
     defaults:
       run:
         shell: bash
@@ -163,11 +160,11 @@ jobs:
         if: matrix.pack
         run: |
           if [ "$RUNNER_OS" = macOS ]; then
-            rustup target add aarch64-apple-darwin x86_64-apple-darwin
             export MACOSX_DEPLOYMENT_TARGET=13.0
-            cargo build --release --bins --target aarch64-apple-darwin --target x86_64-apple-darwin
-            mkdir -p target/release
-            for b in roundabout roundabout-cli; do lipo -create target/{aarch64,x86_64}-apple-darwin/release/$b -output target/release/$b; done
+            for t in ${{ matrix.name == 'mac' && 'aarch64-apple-darwin x86_64-apple-darwin' || 'aarch64-apple-darwin' }}; do
+              rustup target add $t
+              cargo build --release --bins --target $t
+            done
           else
             cargo build --release --bins
           fi
@@ -175,9 +172,7 @@ jobs:
         if: inputs.apple_silicon
         env:
           ROUNDABOUT_DATA: ${{ github.workspace }}/timing
-          RUSTFLAGS: -C target-cpu=apple-m1
         run: |
-          cargo build --release --bin roundabout-cli --target aarch64-apple-darwin
           # Each improvement on its own, on the same computer: names say what is turned off.
           for t in guarded,full full none guarded,full none; do
             ROUNDABOUT_TUNING=$t target/aarch64-apple-darwin/release/roundabout-cli build ../public/examples/hound --quality medium --name "$t"
@@ -211,24 +206,38 @@ jobs:
           key: cargo2-${{ matrix.name }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
 
       - name: Pack for Mac
-        if: matrix.name == 'mac'
+        if: runner.os == 'macOS'
         run: |
           v=$(python -c 'import re; print(re.search(r"version = \"(.+?)\"", open("Cargo.toml").read()).group(1))')
-          app=Roundabout.app/Contents; mkdir -p $app/MacOS $app/Resources
-          cp target/release/roundabout target/release/roundabout-cli $app/MacOS/
-          cp -R out/* $app/Resources/
-          sed "s/VERSION/$v/" packaging/Info.plist > $app/Info.plist
-          mkdir Roundabout.iconset
-          for s in 16 32 128 256 512; do sips -z $s $s packaging/icon.png --out Roundabout.iconset/icon_${s}x$s.png >/dev/null; sips -z $((s*2)) $((s*2)) packaging/icon.png --out Roundabout.iconset/icon_${s}x$s@2x.png >/dev/null; done
-          iconutil -c icns Roundabout.iconset -o $app/Resources/Roundabout.icns
-          # Signed only for this computer: without an Apple developer account, macOS asks before the first start.
-          codesign --force --deep --sign - Roundabout.app
-          mkdir pack && ditto -c -k --keepParent Roundabout.app pack/Roundabout-mac.zip
+          mkdir -p pack Roundabout.iconset
+          for s in 16 32 128 256 512; do sips -z $s $s packaging/icon-mac.png --out Roundabout.iconset/icon_${s}x$s.png >/dev/null; sips -z $((s*2)) $((s*2)) packaging/icon-mac.png --out Roundabout.iconset/icon_${s}x$s@2x.png >/dev/null; done
+          for arch in arm64 x86_64; do
+            t=${arch/arm64/aarch64}-apple-darwin
+            [ -d target/$t/release ] || continue
+            app=mac-$arch/Roundabout.app/Contents; mkdir -p $app/MacOS $app/Resources
+            cp target/$t/release/roundabout target/$t/release/roundabout-cli $app/MacOS/
+            cp -R out/* $app/Resources/
+            for f in ffmpeg libonnxruntime.dylib; do lipo -thin $arch out/$f -output $app/Resources/$f; done
+            sed "s/VERSION/$v/" packaging/Info.plist > $app/Info.plist
+            iconutil -c icns Roundabout.iconset -o $app/Resources/Roundabout.icns
+            # Signed only for this computer: without an Apple developer account, macOS asks before the first start.
+            codesign --force --deep --sign - mac-$arch/Roundabout.app
+            ln -s /Applications mac-$arch/Applications
+            name=Roundabout-mac-$([ $arch = arm64 ] && echo apple-silicon || echo intel).dmg
+            # Now and then the disk image service is busy with the one before.
+            for i in 1 2 3; do hdiutil create -volname Roundabout -srcfolder mac-$arch -fs HFS+ -format ULFO -ov pack/$name && break; sleep 5; done
+            hdiutil verify pack/$name
+          done
+          ls -la pack
       - name: Pack for Windows
         if: runner.os == 'Windows'
         run: |
+          v=$(python -c 'import re; print(re.search(r"version = \"(.+?)\"", open("Cargo.toml").read()).group(1))')
           mkdir -p pack Roundabout && cp target/release/roundabout.exe target/release/roundabout-cli.exe Roundabout/ && cp -r out/* Roundabout/
-          python -c 'import shutil; shutil.make_archive("pack/Roundabout-windows", "zip", ".", "Roundabout")'
+          [ -f "/c/Program Files (x86)/NSIS/makensis.exe" ] || choco install nsis -y --no-progress
+          python packaging/windows.py Roundabout "$v" pack/Roundabout-windows-setup.exe
+          python -c 'import shutil; shutil.make_archive("pack/Roundabout-windows-portable", "zip", ".", "Roundabout")'
+          ls -la pack
       - name: Pack for Linux
         if: runner.os == 'Linux'
         run: |
@@ -237,38 +246,38 @@ jobs:
       - name: The packed app builds a model from a video, with a cut-out
         if: matrix.pack
         run: |
-          case "$RUNNER_OS" in macOS) d=Roundabout.app/Contents/MacOS;; Windows) d=Roundabout;; *) d=roundabout;; esac
+          case "$RUNNER_OS" in
+            # From the disk image and through the installer, as a person gets it.
+            macOS)
+              hdiutil attach -nobrowse -mountpoint ./image pack/Roundabout-mac-${{ matrix.name == 'mac' && 'intel' || 'apple-silicon' }}.dmg
+              ls -la image; mkdir installed && cp -R image/Roundabout.app installed/ && hdiutil detach ./image
+              codesign --verify --deep --strict installed/Roundabout.app; lipo -archs installed/Roundabout.app/Contents/MacOS/roundabout
+              d=installed/Roundabout.app/Contents/MacOS;;
+            Windows)
+              powershell -Command "Start-Process -Wait pack/Roundabout-windows-setup.exe -ArgumentList '/S'"
+              d="$(cygpath -u "$LOCALAPPDATA")/Programs/Roundabout";;
+            *) d=roundabout;;
+          esac
           # From here on, only what is in the package.
           unset ROUNDABOUT_ONNX ROUNDABOUT_FFMPEG ROUNDABOUT_DXC
           export ROUNDABOUT_DATA="$PWD/smoke"
-          find "${d%/Contents/MacOS}" -type f | sort
+          find "${d%/Contents/MacOS}" -type f -not -path '*/examples/*/0*' | sort
           for f in Rust-packages ONNX-Runtime-LICENSE ONNX-Runtime-ThirdPartyNotices FFmpeg-LGPL FFmpeg-source WebSfM-LICENSE SAM-2-Apache-2.0 Roundabout-LICENSE; do
             test -s "$(find "${d%/Contents/MacOS}" -name "$f.txt")"
           done
-          $d/roundabout-cli models
-          $d/roundabout-cli cards
-          $d/roundabout-cli build ../public/examples/drone/drone.mp4 --cut auto --out smoke.3mf
+          "$d/roundabout-cli" models
+          "$d/roundabout-cli" cards
+          "$d/roundabout-cli" examples
+          test "$("$d/roundabout-cli" examples --json | python -c 'import json, sys; print(len(json.load(sys.stdin)))')" = 6
+          "$d/roundabout-cli" build "$(dirname "$(find "${d%/Contents/MacOS}" -name drone.mp4)")/drone.mp4" --cut auto --out smoke.3mf
           test -s smoke.3mf
+          if [ "$RUNNER_OS" = Windows ]; then
+            # The uninstaller takes away what the installer put there.
+            powershell -Command "Start-Process -Wait '$(cygpath -w "$d")\\uninstall.exe' -ArgumentList '/S'"; sleep 8
+            test ! -e "$d/roundabout.exe" && test ! -e "$d/examples"
+          fi
       - uses: actions/upload-artifact@v4
         if: matrix.pack
         with:
           name: Roundabout-${{ matrix.name }}
           path: desktop/pack/*
-  release:
-    needs: app
-    if: inputs.release && !inputs.apple_silicon
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: Roundabout-*
-          merge-multiple: true
-          path: files
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          v=$(python3 -c 'import re; print(re.search(r"version = \"(.+?)\"", open("desktop/Cargo.toml").read()).group(1))')
-          gh release create "desktop-v$v" files/* --draft --target "$GITHUB_SHA" --title "Roundabout for the desktop $v" --notes-file desktop/packaging/release-notes.md

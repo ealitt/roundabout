@@ -1,0 +1,40 @@
+# Hands out the apps of the newest finished "Desktop app" run, as a public release. Press "Run
+# workflow" to start it. The version comes from desktop/Cargo.toml, the text from
+# desktop/packaging/release-notes.md. Untick "Publish" to look at a draft first.
+name: Release the desktop app
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish it for everyone right away
+        type: boolean
+        default: true
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Take the newest apps that passed every test
+        run: |
+          gh run list --workflow desktop.yml --branch main --status success --limit 20 --json databaseId,headSha,event > runs.json
+          for id in $(jq -r '.[].databaseId' runs.json); do
+            rm -rf files; mkdir files
+            # A run that only timed the Apple silicon Mac has no apps for the others.
+            gh run download "$id" --dir files --pattern 'Roundabout-*' || continue
+            [ -n "$(find files -name '*-setup.exe')" ] && echo "RUN=$id" >> "$GITHUB_ENV" && echo "SHA=$(jq -r ".[]|select(.databaseId==$id).headSha" runs.json)" >> "$GITHUB_ENV" && break
+          done
+          find files -type f -exec ls -la {} +
+          for f in Roundabout-mac-apple-silicon.dmg Roundabout-mac-intel.dmg Roundabout-windows-setup.exe Roundabout-windows-portable.zip Roundabout-linux.tar.gz; do test -s "$(find files -name "$f")"; done
+      - name: The apps are of this version
+        run: |
+          v=$(python3 -c 'import re; print(re.search(r"version = \"(.+?)\"", open("desktop/Cargo.toml").read()).group(1))')
+          git fetch -q --depth 1 origin "$SHA" && git show "$SHA:desktop/Cargo.toml" | grep -q "version = \"$v\""
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - name: Release
+        run: |
+          gh release create "desktop-v$VERSION" $(find files -type f) --target "$SHA" ${{ inputs.publish && '--latest' || '--draft' }} --title "Roundabout for the desktop $VERSION" --notes-file desktop/packaging/release-notes.md

@@ -9,6 +9,9 @@ Mac, Windows and Chromebook, and nothing is uploaded.
 2. **Set up**: pick one of five levels, from Preview to Extra high, and press Create model.
 3. **Model**: the table is gone and the base is flat. Set the size from one measurement, crop, and export 3MF, STL, OBJ, GLB or USDZ.
 
+The cog has light and dark, the toolbar on the left or the right, and a log of every step for when
+something goes wrong. Click a photo to see it large, and use the arrow keys to go through the set.
+
 **Open it: https://ealitt.github.io/roundabout/**
 
 It comes with real scans to try: four photo sets, a phone video of a drone and an iPhone LiDAR
