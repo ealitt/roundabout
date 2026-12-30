@@ -179,6 +179,8 @@ fn a_model_too_large_for_one_piece_of_memory_shows() {
     let scan = Scan { solid: Mesh { col: vec![[200, 30, 30]; pos.len()], pos, tri }, wrapped: Some(wrapped), eyes: vec![], facts: Facts::default(), edits: Edits::default() };
     let entry = Entry { id: "large".into(), name: "Large".into(), made: 0, inputs: vec![], settings: Default::default(), sorted: Default::default(), facts: Facts::default(), edits: Edits::default(), eyes: vec![] };
     let mut h = window(vec![]);
+    // The other test may have left its own choices.
+    h.state_mut().prefs = Default::default();
     h.run_steps(2);
     let ready = roundabout::ui::view3d::ready(&scan, h.state().room());
     h.state_mut().show(entry, scan, ready);

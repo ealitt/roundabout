@@ -183,10 +183,12 @@ fn run(args: Vec<String>) -> Result<()> {
                     println!("{:8} {}, {}\n         {}\n         {}", e["example"].as_str().unwrap(), e["name"].as_str().unwrap(), e["about"].as_str().unwrap(), e["path"].as_str().unwrap(), e["credit"].as_str().unwrap());
                 }
             }
+            Ok(())
         }
         "log" => {
             a.only(&[])?;
             println!("{}", std::fs::read_to_string(roundabout_engine::log::path()).context("The window has not been opened yet")?);
+            Ok(())
         }
         "cards" => {
             let all = gpu::cards();

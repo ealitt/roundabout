@@ -22,16 +22,34 @@ const SILENT: Duration = Duration::from_secs(20);
 const COMPILE: Duration = Duration::from_secs(40);
 
 
-pub struct Maker(wgpu::Device);
+/// For comparing: ROUNDABOUT_TUNING=guarded,full turns single improvements off.
+fn tuning(word: &str) -> bool {
+    std::env::var("ROUNDABOUT_TUNING").is_ok_and(|t| t.split(',').any(|x| x == word))
+}
+
+pub struct Maker {
+    device: wgpu::Device,
+    /// The card works with half-size numbers, as Apple's and most newer ones do.
+    pub half: bool,
+}
 impl Maker {
     pub fn pipeline(&self, module: &wgpu::ShaderModule, entry: &str) -> wgpu::ComputePipeline {
-        self.0.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: None, module, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
+        self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: None, module, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
     }
+    /// Without the guards that wgpu adds for shaders from strangers: a test on every array
+    /// access and a counter in every loop. They cost up to half the speed in Metal. Ours stay
+    /// inside their buffers and their loops end by themselves, so keep it that way.
     pub fn module(&self, code: &str) -> wgpu::ShaderModule {
-        self.0.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(code.into()) })
+        let d = wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(code.into()) };
+        if tuning("guarded") {
+            return self.device.create_shader_module(d);
+        }
+        // SAFETY: every index in shaders/*.wgsl is tested or bounded there, and every loop has
+        // a fixed end.
+        unsafe { self.device.create_shader_module_trusted(d, wgpu::ShaderRuntimeChecks::unchecked()) }
     }
     pub fn device(&self) -> &wgpu::Device {
-        &self.0
+        &self.device
     }
 }
 
@@ -146,7 +164,7 @@ impl Gpu {
         };
         let (device, queue) = pollster::block_on(a.request_device(&wgpu::DeviceDescriptor {
             label: Some("roundabout"),
-            required_features: wgpu::Features::empty(),
+            required_features: if tuning("full") { wgpu::Features::empty() } else { a.features() & wgpu::Features::SHADER_F16 },
             required_limits: want.clone(),
             memory_hints: wgpu::MemoryHints::Performance,
             ..Default::default()
@@ -216,7 +234,7 @@ impl Gpu {
     pub fn compiled<'a, T: Send + 'static>(&self, slot: &'a OnceLock<Option<T>>, make: impl FnOnce(&Maker) -> T + Send + 'static) -> Result<&'a T> {
         slot.get_or_init(|| {
             let (tell, done) = mpsc::channel();
-            let maker = Maker(self.device.clone());
+            let maker = Maker { device: self.device.clone(), half: self.device.features().contains(wgpu::Features::SHADER_F16) };
             std::thread::spawn(move || {
                 let _ = tell.send(make(&maker));
             });

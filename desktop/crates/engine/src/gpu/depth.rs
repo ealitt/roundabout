@@ -51,6 +51,13 @@ struct Ctrl {
     pad: [u32; 3],
 }
 
+/// Each pixel keeps a window of numbers to itself. Half-size ones do for that, and leave the
+/// card more room to work on many pixels at once.
+fn code(half: bool) -> String {
+    let c = include_str!("../shaders/depth.wgsl");
+    if half { format!("enable f16;\nalias Kept = f16;\n{c}") } else { format!("alias Kept = f32;\n{c}") }
+}
+
 /// The photos at every size of the pyramid, coarsest first, on the card.
 pub struct Stack<'a> {
     gpu: &'a Gpu,
@@ -106,7 +113,7 @@ impl<'a> Stack<'a> {
     pub fn measure(&self, levels: &[Vec<Flat>], task: &Task, plan: &Plan) -> Result<Raw> {
         let gpu = self.gpu;
         let pipes = gpu.compiled(&gpu.depth, |gpu| Pipes {
-            main: gpu.pipeline(&gpu.module(include_str!("../shaders/depth.wgsl")), "main"),
+            main: gpu.pipeline(&gpu.module(&code(gpu.half)), "main"),
             sampler: gpu.device().create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
         })?;
         let _seat = gpu.seat();

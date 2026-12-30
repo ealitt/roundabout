@@ -97,8 +97,8 @@ fn perturbNormal(s : ptr<function, u32>, n : vec3<f32>, ray : vec3<f32>, shrink 
 // Everything about the reference window is worked out once per pixel instead of once per
 // plane and photo: the weights, the centered values and their variance. That leaves one
 // texture read per sample instead of two, and no exponential.
-var<private> winW : array<f32, 121>; // weights, summing to 1
-var<private> winR : array<f32, 121>; // weight × (value − weighted mean)
+var<private> winW : array<Kept, 121>; // weights, summing to 1
+var<private> winR : array<Kept, 121>; // weight × (value − weighted mean)
 var<private> winVar : f32;
 var<private> winMid : f32;
 
@@ -114,7 +114,7 @@ fn prepareWindow(u : u32, v : u32) {
         d = textureLoad(photos, vec2<i32>(xi, yi), params.refLayer, 0).r * 255.0 - mid;
         w = exp(-f32(x * x + y * y) * params.bilS - d * d * params.bilC);
       }
-      winW[k] = w; winR[k] = d;
+      winW[k] = Kept(w); winR[k] = Kept(d);
       sum += w; mean += w * d;
       k = k + 1u;
     }
@@ -122,9 +122,9 @@ fn prepareWindow(u : u32, v : u32) {
   mean = mean / sum;
   var variance = 0.0;
   for (var j = 0u; j < k; j = j + 1u) {
-    let w = winW[j] / sum;
-    let d = winR[j] - mean;
-    winW[j] = w; winR[j] = w * d;
+    let w = f32(winW[j]) / sum;
+    let d = f32(winR[j]) - mean;
+    winW[j] = Kept(w); winR[j] = Kept(w * d);
     variance += w * d * d;
   }
   winVar = variance; winMid = mid;
@@ -169,8 +169,8 @@ fn planeCost(si : u32, u : u32, v : u32, depth : f32, n : vec3<f32>) -> f32 {
       // Clamp to the valid region so bilinear never reaches the layer's zero pad.
       let at = clamp(xs.xy / xs.z, vec2<f32>(0.0), top);
       let g = textureSampleLevel(photos, samp, (at + 0.5) * toUv, layer, 0.0).r * 255.0 - winMid;
-      let w = winW[k];
-      mean += w * g; square += w * g * g; cov += winR[k] * g;
+      let w = f32(winW[k]);
+      mean += w * g; square += w * g * g; cov += f32(winR[k]) * g;
       k = k + 1u;
     }
   }

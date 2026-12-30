@@ -178,14 +178,16 @@ jobs:
           RUSTFLAGS: -C target-cpu=apple-m1
         run: |
           cargo build --release --bin roundabout-cli --target aarch64-apple-darwin
-          for q in medium high; do
-            target/aarch64-apple-darwin/release/roundabout-cli build ../public/examples/hound --quality $q --name $q
+          # Each improvement on its own, on the same computer: names say what is turned off.
+          for t in guarded,full full none guarded,full none; do
+            ROUNDABOUT_TUNING=$t target/aarch64-apple-darwin/release/roundabout-cli build ../public/examples/hound --quality medium --name "$t"
           done
+          target/aarch64-apple-darwin/release/roundabout-cli build ../public/examples/hound --quality high --name high
           python - <<'E'
           import glob, json, os
           for f in sorted(glob.glob(os.environ['ROUNDABOUT_DATA'] + '/scans/*/scan.json')):
-              f = json.load(open(f))['facts']
-              print(f['quality'], f['device'], round(f['seconds']), 's', f['triangles'], 'triangles', 'closed' if f['closed'] else 'open')
+              e = json.load(open(f)); f = e['facts']
+              print(e['name'], f['quality'], f['device'], round(f['seconds']), 's', f['triangles'], 'triangles', 'closed' if f['closed'] else 'open')
               for k, t in f['spent']: print('   ', k, round(t, 1))
           E
       - name: What this computer has
