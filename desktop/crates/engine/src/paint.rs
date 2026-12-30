@@ -63,7 +63,8 @@ fn see(m: &Mesh, nrm: &[[f32; 3]], v: &View) -> Seen {
             let cos = (n[0] * to[0] + n[1] * to[1] + n[2] * to[2]) / l;
             // A slanted surface changes depth within one pixel.
             let slack = q[2] * (0.002 + pixel * (2.0 + 2.0 / cos.max(0.1)));
-            let i = (q[1] * h as f32) as usize * w + (q[0] * w as f32) as usize;
+            // Just inside the edge can round up to the edge itself.
+            let i = ((q[1] * h as f32) as usize).min(h - 1) * w + ((q[0] * w as f32) as usize).min(w - 1);
             cos > 0.08 && q[2] <= near[i] + slack
         })
         .collect();

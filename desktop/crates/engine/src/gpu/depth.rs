@@ -62,6 +62,9 @@ fn code(half: bool, radius: i32, step: i32, thorough: bool, sources: usize) -> S
     let mut c = String::from(if half { "enable f16;\nalias Kept = f16;\n" } else { "alias Kept = f32;\n" });
     let _ = writeln!(c, "const WINDOW = {}u;\nconst REACH = {reach}.0;\nconst ACMH = {thorough};\nconst MAX_SRC = {sources}u;", spots.len());
     c += include_str!("../shaders/depth.wgsl");
+    if super::tuning("loops") {
+        return c + &LOOPS.replace("STEP", &step.to_string());
+    }
     // The weight of every sample and its brightness around the weighted mean.
     c += "fn prepareWindow(u : u32, v : u32) {
   let at = vec2<i32>(i32(u), i32(v)); let size = vec2<i32>(i32(params.refW), i32(params.refH));
@@ -90,6 +93,51 @@ fn code(half: bool, radius: i32, step: i32, thorough: bool, sources: usize) -> S
     }
     c + "  return m;\n}\n"
 }
+
+const LOOPS: &str = "
+fn prepareWindow(u : u32, v : u32) {
+  let w0 = -i32(REACH);
+  let mid = textureLoad(photos, vec2<i32>(i32(u), i32(v)), params.refLayer, 0).r * 255.0;
+  var sum = 0.0; var mean = 0.0; var k = 0u;
+  for (var y = w0; y <= -w0; y = y + STEP) {
+    for (var x = w0; x <= -w0; x = x + STEP) {
+      let xi = i32(u) + x; let yi = i32(v) + y;
+      var w = 0.0; var d = 0.0;
+      if (xi >= 0 && yi >= 0 && xi < i32(params.refW) && yi < i32(params.refH)) {
+        d = textureLoad(photos, vec2<i32>(xi, yi), params.refLayer, 0).r * 255.0 - mid;
+        w = exp(-f32(x * x + y * y) * params.bilS - d * d * params.bilC);
+      }
+      winW[k] = Kept(w); winR[k] = Kept(d);
+      sum += w; mean += w * d;
+      k = k + 1u;
+    }
+  }
+  mean = mean / sum;
+  var variance = 0.0;
+  for (var j = 0u; j < WINDOW; j = j + 1u) {
+    let w = f32(winW[j]) / sum;
+    let d = f32(winR[j]) - mean;
+    winW[j] = Kept(w); winR[j] = Kept(w * d);
+    variance += w * d * d;
+  }
+  winVar = variance; winMid = mid;
+}
+fn windowSums(C : vec3<f32>, X : vec3<f32>, Y : vec3<f32>, lo : vec2<f32>, hi : vec2<f32>, layer : i32) -> vec3<f32> {
+  let w0 = -i32(REACH);
+  var mean = 0.0; var square = 0.0; var cov = 0.0; var k = 0u;
+  for (var y = w0; y <= -w0; y = y + STEP) {
+    let row = C + Y * f32(y);
+    for (var x = w0; x <= -w0; x = x + STEP) {
+      let q = row + X * f32(x);
+      let g = textureSampleLevel(photos, samp, clamp(q.xy / q.z, lo, hi), layer, 0.0).r * 255.0 - winMid;
+      let w = f32(winW[k]);
+      mean += w * g; square += w * g * g; cov += f32(winR[k]) * g;
+      k = k + 1u;
+    }
+  }
+  return vec3<f32>(mean, square, cov);
+}
+";
 
 /// The photos at every size of the pyramid, coarsest first, on the card.
 pub struct Stack<'a> {
