@@ -12,10 +12,14 @@ on:
         description: Make a release (a draft, until you publish it)
         type: boolean
         default: false
+      apple_silicon:
+        description: Only run the tests, on an Apple silicon Mac
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: desktop-${{ github.ref }}
+  group: desktop-${{ github.ref }}-${{ inputs.apple_silicon }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
 env:
   FFMPEG: '8.1'
@@ -25,14 +29,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Builds one app for both kinds of Mac.
-          - { os: macos-15-intel, name: mac, pack: true }
-          - { os: windows-latest, name: windows, pack: true }
-          - { os: ubuntu-22.04, name: linux, pack: true }
-          # Only tests. GitHub often has no such Mac free, so nothing waits for it.
-          - { os: macos-15, name: apple-silicon-test, pack: false }
-    continue-on-error: ${{ !matrix.pack }}
+        # The Intel Mac builds one app for both kinds of Mac. An Apple silicon one only tests,
+        # and only when asked for: GitHub often has none free, and the run would fail.
+        include: ${{ fromJSON(inputs.apple_silicon
+          && '[{"os":"macos-15","name":"apple-silicon-test","pack":false}]'
+          || '[{"os":"macos-15-intel","name":"mac","pack":true},{"os":"windows-latest","name":"windows","pack":true},{"os":"ubuntu-22.04","name":"linux","pack":true}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -219,7 +220,7 @@ jobs:
           path: desktop/pack/*
   release:
     needs: app
-    if: inputs.release
+    if: inputs.release && !inputs.apple_silicon
     runs-on: ubuntu-latest
     permissions:
       contents: write

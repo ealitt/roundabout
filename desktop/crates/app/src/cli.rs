@@ -44,14 +44,11 @@ roundabout-cli mcp                Serve agents over MCP (standard input and outp
 Add --json to build, list, levers, cards and models for output that programs can read.";
 
 pub fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("{e:#}");
-            ExitCode::FAILURE
-        }
-    }
+    if run_all() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+/// → whether it went well
+pub fn run_all() -> bool {
+    run(std::env::args().skip(1).collect()).inspect_err(|e| eprintln!("{e:#}")).is_ok()
 }
 
 /// Flags and the words between them.

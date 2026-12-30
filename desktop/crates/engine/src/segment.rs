@@ -68,16 +68,29 @@ fn open(path: &std::path::Path) -> Result<Session> {
 }
 
 /// The large part of a model. It starts on the processor at once. Meanwhile the graphics
-/// card gets it ready, which can take a minute, and takes over if it turns out faster.
+/// card gets it ready and tries it out, which can take minutes, and takes over if it turns
+/// out clearly faster.
 struct Reader {
     now: Session,
-    coming: Option<mpsc::Receiver<Result<Session>>>,
-    /// The processor's one, while the card is on trial.
-    before: Option<Session>,
-    trials: u32,
+    /// The card's one, and the seconds it takes for a photo.
+    coming: Option<mpsc::Receiver<Result<(Session, f64)>>>,
     /// The processor's best time.
     slow: f64,
     on_card: bool,
+}
+/// Reads an empty photo twice. The first time warms up, the second one counts.
+fn trial(mut s: Session) -> Result<(Session, f64)> {
+    let ValueType::Tensor { shape, .. } = s.inputs()[0].dtype().clone() else { return Err(anyhow!("not a picture")) };
+    let shape: Vec<i64> = shape.iter().map(|v| (*v).max(1)).collect();
+    let x = floats(shape.clone(), vec![0.0; shape.iter().product::<i64>() as usize])?;
+    let mut took = 0.0;
+    for _ in 0..2 {
+        let begun = Instant::now();
+        let name = s.inputs()[0].name().to_string();
+        run(&mut s, vec![(Cow::from(name.as_str()), x.view().into())])?;
+        took = begun.elapsed().as_secs_f64();
+    }
+    Ok((s, took))
 }
 impl Reader {
     fn open(path: &std::path::Path, card: bool) -> Result<Reader> {
@@ -86,18 +99,20 @@ impl Reader {
             let (tell, coming) = mpsc::channel();
             let path = path.to_path_buf();
             std::thread::spawn(move || {
-                let _ = tell.send(session(&path, true));
+                let _ = tell.send(session(&path, true).and_then(trial));
             });
             coming
         });
-        Ok(Reader { now, coming, before: None, trials: 0, slow: f64::MAX, on_card: false })
+        Ok(Reader { now, coming, slow: f64::MAX, on_card: false })
     }
     fn read(&mut self, x: &DynValue) -> Result<HashMap<String, DynValue>> {
         if self.slow < f64::MAX {
             match self.coming.as_ref().map(|c| c.try_recv()) {
-                Some(Ok(Ok(s))) => {
-                    self.before = Some(std::mem::replace(&mut self.now, s));
-                    self.on_card = true;
+                Some(Ok(Ok((s, took)))) => {
+                    if took < self.slow * 0.8 {
+                        self.now = s;
+                        self.on_card = true;
+                    }
                     self.coming = None;
                 }
                 Some(Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected)) => self.coming = None,
@@ -107,22 +122,8 @@ impl Reader {
         let name = self.now.inputs()[0].name().to_string();
         let begun = Instant::now();
         let out = run(&mut self.now, vec![(Cow::from(name.as_str()), x.view().into())]);
-        let took = begun.elapsed().as_secs_f64();
         if !self.on_card {
-            self.slow = self.slow.min(took);
-            return out;
-        }
-        if self.before.is_some() {
-            self.trials += 1;
-            // The first one warms up; the second one counts.
-            if out.is_err() || (self.trials == 2 && took > self.slow) {
-                self.now = self.before.take().unwrap();
-                self.on_card = false;
-                return if out.is_err() { self.read(x) } else { out };
-            }
-            if self.trials == 2 {
-                self.before = None;
-            }
+            self.slow = self.slow.min(begun.elapsed().as_secs_f64());
         }
         out
     }
@@ -743,12 +744,12 @@ mod tests {
         r.coming = Some(coming);
         r.read(&x).unwrap();
         assert!(!r.on_card);
-        tell.send(session(&file, false)).unwrap();
+        tell.send(session(&file, false).and_then(trial)).unwrap();
         r.slow = 1e3; // so that the stand-in for a card wins
         for _ in 0..3 {
             assert_eq!(r.read(&x).unwrap().len(), first.len());
         }
-        assert!(r.on_card && r.before.is_none());
+        assert!(r.on_card && r.coming.is_none());
         let mut r = Reader::open(&file, true).unwrap();
         for _ in 0..3 {
             r.read(&x).unwrap();
