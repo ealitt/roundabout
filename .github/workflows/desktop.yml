@@ -1,13 +1,17 @@
 # Builds and tests Roundabout for the desktop on Mac, Windows and Linux. The finished apps are
-# kept with each run. A tag like desktop-v0.1.0 also puts them on a draft release, which
-# nobody sees until you publish it.
+# kept with each run. To hand them out, press "Run workflow" and tick "Make a release": that
+# puts them on a draft release, which nobody sees until you publish it.
 name: Desktop app
 on:
   push:
     branches: [main]
     paths: ['desktop/**', '.github/workflows/desktop.yml']
-    tags: ['desktop-v*']
   workflow_dispatch:
+    inputs:
+      release:
+        description: Make a release (a draft, until you publish it)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -214,11 +218,12 @@ jobs:
           path: desktop/pack/*
   release:
     needs: app
-    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    if: inputs.release
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: Roundabout-*
@@ -226,4 +231,6 @@ jobs:
           path: files
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --draft --title "Roundabout for the desktop ${GITHUB_REF_NAME#desktop-v}" --notes "Mac, Windows and Linux. See desktop/README.md for the first start."
+        run: |
+          v=$(python3 -c 'import re; print(re.search(r"version = \"(.+?)\"", open("desktop/Cargo.toml").read()).group(1))')
+          gh release create "desktop-v$v" files/* --draft --target "$GITHUB_SHA" --title "Roundabout for the desktop $v" --notes "Mac, Windows and Linux. How to start it the first time: https://github.com/$GITHUB_REPOSITORY/blob/main/desktop/README.md"

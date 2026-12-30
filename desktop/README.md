@@ -7,12 +7,12 @@ written in Rust. Everything runs on your computer, on its graphics card where th
 
 ## Get it
 
-Download the one for your computer from [Releases](https://github.com/ealitt/roundabout/releases).
-The Mac app runs on both Apple silicon and Intel, from macOS 13. FFmpeg and SAM 2 come with it.
-
-Every push also builds the newest apps: open the latest run of
+Open the newest finished run of
 [Desktop app](https://github.com/ealitt/roundabout/actions/workflows/desktop.yml), signed in to
-GitHub, and look under Artifacts.
+GitHub, and download the one for your computer under Artifacts. Versions meant for everyone are
+under [Releases](https://github.com/ealitt/roundabout/releases).
+
+The Mac app runs on both Apple silicon and Intel, from macOS 13. FFmpeg and SAM 2 come with it.
 
 The apps aren't signed with a paid developer account, so the first start takes one more step:
 
