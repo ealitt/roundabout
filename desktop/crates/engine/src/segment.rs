@@ -111,13 +111,18 @@ impl Reader {
         if self.slow < f64::MAX {
             match self.coming.as_ref().map(|c| c.try_recv()) {
                 Some(Ok(Ok((s, took)))) => {
+                    crate::log::note(format!("SAM: {took:.2} s a photo on the graphics chip, {:.2} s on the processor", self.slow));
                     if took < self.slow * 0.8 {
                         self.now = s;
                         self.on_card = true;
                     }
                     self.coming = None;
                 }
-                Some(Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected)) => self.coming = None,
+                Some(Ok(Err(e))) => {
+                    crate::log::note(format!("SAM stays on the processor: {e:#}"));
+                    self.coming = None;
+                }
+                Some(Err(mpsc::TryRecvError::Disconnected)) => self.coming = None,
                 _ => {}
             }
         }

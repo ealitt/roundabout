@@ -30,12 +30,23 @@ jobs:
           key: timing-${{ hashFiles('desktop/Cargo.lock') }}
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-apple-darwin
       - run: cargo build --release --bin roundabout-cli --target aarch64-apple-darwin
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache/restore@v4
+        with:
+          path: public/models
+          key: models-${{ hashFiles('scripts/get-models.py') }}
+          enableCrossOsArchive: true
       - name: Build the hound
         run: |
+          python packaging/collect.py out && export ROUNDABOUT_ONNX=$PWD/out/libonnxruntime.dylib
           cli=target/aarch64-apple-darwin/release/roundabout-cli
           for t in ${{ inputs.tunings }}; do ROUNDABOUT_TUNING=$t $cli build ../public/examples/hound --quality medium --name "$t"; done
           $cli build ../public/examples/hound --quality high --name high
-          grep -ihE "shader|graphics" "$ROUNDABOUT_DATA"/log*.txt || true
+          # The way a person cuts out an object, to see whether Core ML takes over.
+          $cli build ../public/examples/hound --quality preview --cut auto --name cut
+          grep -ihE "SAM|shader|graphics" "$ROUNDABOUT_DATA"/log*.txt || true
       - name: Times
         run: |
           python3 - <<'E'
