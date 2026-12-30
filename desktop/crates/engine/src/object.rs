@@ -265,6 +265,8 @@ pub struct Surface {
     pub open: bool,
     /// Detail that was reached.
     pub depth: u32,
+    /// The share of it that no measured point is near.
+    pub guessed: f64,
 }
 
 /// `near`: with it, what lies further than this from every point goes.
@@ -360,7 +362,7 @@ pub fn surface(ready: &Ready, detail: u32, follow: f32, crumbs: f64, job: &Job) 
     if mesh.tri.is_empty() {
         return Err(trouble("no-surface", ""));
     }
-    Ok(Surface { mesh, open, depth })
+    Ok(Surface { mesh, open, depth, guessed })
 }
 
 /// The surface, cut flat at the table and closed. → the solid, and whether it is only a wall

@@ -324,7 +324,7 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
     let ready = job.step("object", || Ok(object::prepare(&cloud, &some, &focus, shape, cut.as_ref(), cut.as_ref().is_some_and(|c| c.len() == 1))))?;
     drop(cloud);
     job.log(format!("{:?}", ready.report));
-    let (mut mesh, shell) = job.step("surface", || {
+    let (mut mesh, shell, guessed) = job.step("surface", || {
         // Fine cells can break where coarse ones hold, so less detail is the next try.
         let mut detail = level.mesh;
         loop {
@@ -333,7 +333,7 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
                     job.progress("surface", 0.8, "");
                     let (m, shell) = object::close(s.mesh, ready.report.base, s.open);
                     if !m.tri.is_empty() {
-                        return Ok((m, shell));
+                        return Ok((m, shell, s.guessed));
                     }
                 }
                 Err(e) if detail <= 6 || job.cancelled() => return Err(e),
@@ -371,6 +371,7 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
         device,
         cut_missed: missed,
         moved: through > MOVED,
+        guessed,
     };
     job.log(format!("Done in {:.1} s: {} triangles, closed: {}", facts.seconds, facts.triangles, facts.closed));
     Ok(Built { scan: Scan { solid: mesh, wrapped, eyes, facts, edits: Edits::default() }, sorted })

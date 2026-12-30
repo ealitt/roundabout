@@ -60,6 +60,7 @@ impl App {
         } else if !f.closed {
             notes.push("The surface has small gaps. Most slicers close them.".into());
         }
+        notes.extend(f.unseen());
         if f.moved {
             notes.push(roundabout_engine::model::MOVED.into());
         }

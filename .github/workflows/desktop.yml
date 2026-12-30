@@ -97,7 +97,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then f="ffmpeg-n$FFMPEG-latest-win64-lgpl-$FFMPEG.zip"; else f="ffmpeg-n$FFMPEG-latest-linux64-lgpl-$FFMPEG.tar.xz"; fi
           gh release download latest --repo BtbN/FFmpeg-Builds --pattern "$f" --pattern checksums.sha256 --dir ff
           (cd ff && grep "$f" checksums.sha256 | sha256sum -c -)
-          cd ff && if [ "$RUNNER_OS" = Windows ]; then unzip -q "$f"; else tar xf "$f"; fi && cd ..
+          cd ff && if [ "$RUNNER_OS" = Windows ]; then python -m zipfile -e "$f" .; else tar xf "$f"; fi && cd ..
           cp ff/ffmpeg-*/bin/ffmpeg* out/ && rm -f out/ffmpeg-*  && cp ff/ffmpeg-*/LICENSE.txt out/licenses/FFmpeg-LGPL.txt
       - run: echo "FFmpeg $FFMPEG, unchanged. Source - https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz. It runs as a program of its own, and you can put another build in its place." > out/licenses/FFmpeg-source.txt
 
@@ -105,15 +105,26 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -qy libxkbcommon-dev libwayland-dev mesa-vulkan-drivers
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - name: Test
+      - name: Where the libraries are
+        run: |
+          python - >> "$GITHUB_ENV" <<'E'
+          import glob, os
+          here = lambda p: os.path.abspath(next(f for f in sorted(glob.glob(p)) if not f.endswith('shared.dll')))
+          print('ROUNDABOUT_ONNX=' + here('out/*onnxruntime*'))
+          print('ROUNDABOUT_FFMPEG=' + here('out/ffmpeg*'))
+          E
+      - name: Compile the tests
+        run: cargo test --profile quick --workspace --no-run
+      - name: Test the engine
+        timeout-minutes: 10
+        run: cargo test --profile quick -p roundabout-engine -p sift -p matching -p reconstruction -p cubes
+      - name: Test the window and the agent server with real photos
+        timeout-minutes: 12
         env:
           ROUNDABOUT_SHOTS: ${{ github.workspace }}/shots
           ROUNDABOUT_TEST_PHOTOS: ${{ github.workspace }}/public/examples/hound
           ROUNDABOUT_TEST_VIDEO: ${{ github.workspace }}/public/examples/drone/drone.mp4
-        run: |
-          export ROUNDABOUT_ONNX="$(python -c 'import glob, os; print(os.path.abspath(next(f for f in sorted(glob.glob("out/*onnxruntime*")) if not f.endswith("shared.dll"))))')"
-          export ROUNDABOUT_FFMPEG="$(python -c 'import glob, os; print(os.path.abspath(glob.glob("out/ffmpeg*")[0]))')"
-          cargo test --release --workspace -- --nocapture
+        run: cargo test --profile quick -p roundabout -- --nocapture
       - run: cargo build --release --bins
       - name: What this computer has
         run: cargo run --release --bin roundabout-cli -- cards

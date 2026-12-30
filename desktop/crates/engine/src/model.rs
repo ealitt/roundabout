@@ -63,6 +63,15 @@ pub struct Facts {
     /// turned over between them.
     #[serde(default)]
     pub moved: bool,
+    /// The share of the surface that no photo measured.
+    #[serde(default)]
+    pub guessed: f64,
+}
+impl Facts {
+    /// Said when a good part of the surface is only filled in.
+    pub fn unseen(&self) -> Option<String> {
+        (self.guessed > 0.25 && !self.shell).then(|| format!("About {} in 10 parts of the surface are filled in, because no photo saw them well. Photos of the missing sides fix it.", (self.guessed * 10.0).round()))
+    }
 }
 /// What to tell someone whose photos show the object in two positions.
 pub const MOVED: &str = "The photos show the object in more than one position. If you turned it over partway, build each position on its own.";

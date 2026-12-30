@@ -353,6 +353,7 @@ fn report((e, s): &(Entry, Scan)) -> Value {
     if e.facts.shell {
         advice.push("Large parts were never seen, so this is a hollow wall, not a solid. Take photos of the missing sides.".into());
     }
+    advice.extend(e.facts.unseen());
     if e.facts.moved {
         advice.push(roundabout_engine::model::MOVED.into());
     }
