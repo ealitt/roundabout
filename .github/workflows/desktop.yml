@@ -16,7 +16,7 @@ permissions:
   contents: read
 concurrency:
   group: desktop-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 env:
   FFMPEG: '8.1'
   DXC: v1.8.2505.1
@@ -47,13 +47,13 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
             desktop/target
-          key: cargo-${{ matrix.name }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
+          key: cargo2-${{ matrix.name }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            cargo-${{ matrix.name }}-${{ hashFiles('desktop/Cargo.lock') }}-
-            cargo-${{ matrix.name }}-
+            cargo2-${{ matrix.name }}-${{ hashFiles('desktop/Cargo.lock') }}-
+            cargo2-${{ matrix.name }}-
       - uses: actions/cache@v4
         id: models
         with:
@@ -166,15 +166,16 @@ jobs:
           path: shots
           if-no-files-found: ignore
 
-      # Also after a failed test, so that the next run starts from here.
+      # Also after a failed test, so that the next run starts from here. Never
+      # from a run that was stopped: its files can be half written.
       - uses: actions/cache/save@v4
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
             desktop/target
-          key: cargo-${{ matrix.name }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
+          key: cargo2-${{ matrix.name }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
 
       - name: Pack for Mac
         if: matrix.name == 'mac'
