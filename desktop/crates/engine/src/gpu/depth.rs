@@ -51,93 +51,20 @@ struct Ctrl {
     pad: [u32; 3],
 }
 
-/// The shader for one size of window, with both of its loops over the window written out.
-/// Each pixel keeps that window to itself. Half-size numbers do for that, and leave the card
-/// more room to work on many pixels at once.
-fn code(half: bool, radius: i32, step: i32, thorough: bool, sources: usize) -> String {
-    use std::fmt::Write;
+/// The shader for one size of window. Each pixel keeps that window to itself. Half-size
+/// numbers do for that, and leave the card more room to work on many pixels at once. Room is
+/// what counts: the same loops written out sample by sample took 60% longer on Apple's chips.
+fn code(half: bool, plan: &Plan, sources: usize) -> String {
+    let Plan { radius, step, thorough, .. } = plan;
     let reach = radius / step * step;
-    let line: Vec<i32> = (-reach..=reach).step_by(step as usize).collect();
-    let spots: Vec<(i32, i32)> = line.iter().flat_map(|y| line.iter().map(move |x| (*x, *y))).collect();
-    let mut c = String::from(if half { "enable f16;\nalias Kept = f16;\n" } else { "alias Kept = f32;\n" });
-    let _ = writeln!(c, "const WINDOW = {}u;\nconst REACH = {reach}.0;\nconst ACMH = {thorough};\nconst MAX_SRC = {sources}u;", spots.len());
-    c += include_str!("../shaders/depth.wgsl");
-    if super::tuning("loops") {
-        return c + &LOOPS.replace("STEP", &step.to_string());
-    }
-    // The weight of every sample and its brightness around the weighted mean.
-    c += "fn prepareWindow(u : u32, v : u32) {
-  let at = vec2<i32>(i32(u), i32(v)); let size = vec2<i32>(i32(params.refW), i32(params.refH));
-  let mid = textureLoad(photos, at, params.refLayer, 0).r * 255.0;
-  var sum = 0.0; var mean = 0.0;\n";
-    for (k, (x, y)) in spots.iter().enumerate() {
-        let _ = writeln!(c, "  let p{k} = at + vec2<i32>({x}, {y});\n  let d{k} = textureLoad(photos, clamp(p{k}, vec2<i32>(0), size - 1), params.refLayer, 0).r * 255.0 - mid;");
-        let _ = writeln!(c, "  let w{k} = select(0.0, exp(-{}.0 * params.bilS - d{k} * d{k} * params.bilC), all(p{k} >= vec2<i32>(0)) && all(p{k} < size));\n  sum += w{k}; mean += w{k} * d{k};", x * x + y * y);
-    }
-    c += "  let by = 1.0 / sum; mean *= by;\n  var variance = 0.0;\n";
-    for k in 0..spots.len() {
-        let _ = writeln!(c, "  let e{k} = d{k} - mean; let r{k} = w{k} * by * e{k}; winW[{k}] = Kept(w{k} * by); winR[{k}] = Kept(r{k}); variance += r{k} * e{k};");
-    }
-    c += "  winVar = variance; winMid = mid;\n}\n";
-    // The sums over the window's picture in another photo, a row at a time.
-    c += "fn windowSums(C : vec3<f32>, X : vec3<f32>, Y : vec3<f32>, lo : vec2<f32>, hi : vec2<f32>, layer : i32) -> vec3<f32> {\n  var m = vec3<f32>(0.0);\n";
-    for (j, y) in line.iter().enumerate() {
-        let _ = writeln!(c, "  let row{j} = C + Y * {y}.0;");
-        let row = j * line.len()..(j + 1) * line.len();
-        for (k, x) in row.clone().zip(&line) {
-            let _ = writeln!(c, "  let q{k} = row{j} + X * {x}.0;\n  let g{k} = textureSampleLevel(photos, samp, clamp(q{k}.xy / q{k}.z, lo, hi), layer, 0.0).r * 255.0 - winMid;");
-        }
-        for k in row {
-            let _ = writeln!(c, "  let t{k} = f32(winW[{k}]) * g{k}; m += vec3<f32>(t{k}, t{k} * g{k}, f32(winR[{k}]) * g{k});");
-        }
-    }
-    c + "  return m;\n}\n"
+    let cost = if half && super::tuning("halfcosts") { "f16" } else { "f32" };
+    format!(
+        "{}alias Cost = {cost};\nconst REACH = {reach};\nconst STEP = {step};\nconst WINDOW = {}u;\nconst MAX_SRC = {sources}u;\nconst ACMH = {thorough};\n{}",
+        if half { "enable f16;\nalias Kept = f16;\n" } else { "alias Kept = f32;\n" },
+        plan.samples(),
+        include_str!("../shaders/depth.wgsl"),
+    )
 }
-
-const LOOPS: &str = "
-fn prepareWindow(u : u32, v : u32) {
-  let w0 = -i32(REACH);
-  let mid = textureLoad(photos, vec2<i32>(i32(u), i32(v)), params.refLayer, 0).r * 255.0;
-  var sum = 0.0; var mean = 0.0; var k = 0u;
-  for (var y = w0; y <= -w0; y = y + STEP) {
-    for (var x = w0; x <= -w0; x = x + STEP) {
-      let xi = i32(u) + x; let yi = i32(v) + y;
-      var w = 0.0; var d = 0.0;
-      if (xi >= 0 && yi >= 0 && xi < i32(params.refW) && yi < i32(params.refH)) {
-        d = textureLoad(photos, vec2<i32>(xi, yi), params.refLayer, 0).r * 255.0 - mid;
-        w = exp(-f32(x * x + y * y) * params.bilS - d * d * params.bilC);
-      }
-      winW[k] = Kept(w); winR[k] = Kept(d);
-      sum += w; mean += w * d;
-      k = k + 1u;
-    }
-  }
-  mean = mean / sum;
-  var variance = 0.0;
-  for (var j = 0u; j < WINDOW; j = j + 1u) {
-    let w = f32(winW[j]) / sum;
-    let d = f32(winR[j]) - mean;
-    winW[j] = Kept(w); winR[j] = Kept(w * d);
-    variance += w * d * d;
-  }
-  winVar = variance; winMid = mid;
-}
-fn windowSums(C : vec3<f32>, X : vec3<f32>, Y : vec3<f32>, lo : vec2<f32>, hi : vec2<f32>, layer : i32) -> vec3<f32> {
-  let w0 = -i32(REACH);
-  var mean = 0.0; var square = 0.0; var cov = 0.0; var k = 0u;
-  for (var y = w0; y <= -w0; y = y + STEP) {
-    let row = C + Y * f32(y);
-    for (var x = w0; x <= -w0; x = x + STEP) {
-      let q = row + X * f32(x);
-      let g = textureSampleLevel(photos, samp, clamp(q.xy / q.z, lo, hi), layer, 0.0).r * 255.0 - winMid;
-      let w = f32(winW[k]);
-      mean += w * g; square += w * g * g; cov += f32(winR[k]) * g;
-      k = k + 1u;
-    }
-  }
-  return vec3<f32>(mean, square, cov);
-}
-";
 
 /// The photos at every size of the pyramid, coarsest first, on the card.
 pub struct Stack<'a> {
@@ -194,9 +121,10 @@ impl<'a> Stack<'a> {
     pub fn measure(&self, levels: &[Vec<Flat>], task: &Task, plan: &Plan) -> Result<Raw> {
         let gpu = self.gpu;
         let (radius, step, thorough, sources) = (plan.radius, plan.step, plan.thorough, plan.sources.max(task.sources.len()));
+        let made = *plan;
         let slot = gpu.depth.lock().unwrap().entry((radius, step, thorough, sources)).or_default().clone();
         let pipes = gpu.compiled(&slot, move |gpu| Pipes {
-            main: gpu.pipeline(&gpu.module(&code(gpu.half, radius, step, thorough, sources)), "main"),
+            main: gpu.pipeline(&gpu.module(&code(gpu.half, &made, sources)), "main"),
             sampler: gpu.device().create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
         })?;
         let _seat = gpu.seat();
@@ -321,5 +249,23 @@ impl<'a> Stack<'a> {
             }
             Ok(out.unwrap())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_window_makes_a_sound_shader() {
+        use wgpu::naga;
+        for half in [false, true] {
+            for (radius, step, thorough) in [(2, 1, false), (3, 1, true), (5, 2, true)] {
+                let c = code(half, &Plan { sources: 7, sweeps: 4, radius, step, thorough }, 7);
+                let m = naga::front::wgsl::parse_str(&c).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&c)));
+                let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
+                v.validate(&m).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&c)));
+            }
+        }
     }
 }

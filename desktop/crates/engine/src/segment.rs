@@ -135,6 +135,12 @@ impl Reader {
         out
     }
 }
+/// Seconds that SAM 2 takes to read a photo, on the processor and on the graphics chip.
+pub fn how_fast(job: &Job) -> Result<(f64, Result<f64>)> {
+    let f = models::fetch(&models::SAM2, job)?;
+    Ok((trial(open(&f[0])?)?.1, session(&f[0], true).and_then(trial).map(|t| t.1)))
+}
+
 type Named<'a> = Vec<(Cow<'a, str>, ort::session::SessionInputValue<'a>)>;
 fn floats(shape: Vec<i64>, v: Vec<f32>) -> Result<DynValue> {
     Ok(Tensor::from_array((shape, v)).map_err(|e| anyhow!("{e}"))?.into_dyn())

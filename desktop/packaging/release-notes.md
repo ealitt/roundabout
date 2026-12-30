@@ -13,6 +13,8 @@ The Mac apps need macOS 13. Scans from an earlier version stay where they are.
 ## New in 0.2
 
 - **Extra models show up.** Very large models were built and saved, but the 3D view stayed empty. Open the scan again in this version. There is no need to build it again.
+- **No more stop while coloring.** Now and then a large model ended with an error in its last step.
+- **Cutting out the object is quicker** where SAM runs on the processor: it outlines 12 photos there in place of 32.
 - **Six example scans** come with the app, with their credits.
 - **An app for Apple silicon alone**, with faster depth and matching on its graphics chip.
 - **Look at your pictures large**, and go through them with the left and right keys. The tick on a picture leaves it out.

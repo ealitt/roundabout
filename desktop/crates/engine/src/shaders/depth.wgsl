@@ -4,10 +4,8 @@
 // in red-black sweeps, and is refined by ever smaller changes. The view selection is ACMH's
 // (Xu and Tao 2019), or the mean of the best K photos.
 
-// In front of this go, from gpu/depth.rs: `Kept`, WINDOW (samples in a window), MAX_SRC (photos compared), ACMH (which of
-// the two ways to sweep), and the two window functions written out sample by sample. A loop
-// over the window waits for each picture sample before it asks for the next, and its numbers
-// end up in slow memory.
+// In front of this go, from gpu/depth.rs: Kept and Cost (kinds of numbers), REACH and STEP of
+// the window, WINDOW (its samples), MAX_SRC (photos compared), ACMH (which way to sweep).
 
 const PI : f32 = 3.14159265359;
 const HALF_PI : f32 = 1.57079632679;
@@ -101,10 +99,37 @@ fn perturbNormal(s : ptr<function, u32>, n : vec3<f32>, ray : vec3<f32>, shrink 
 // Everything about the reference window is worked out once per pixel instead of once per
 // plane and photo: the weights, the centered values and their variance. That leaves one
 // texture read per sample instead of two, and no exponential.
-var<private> winW : array<Kept, WINDOW>; // weights, summing to 1
-var<private> winR : array<Kept, WINDOW>; // weight × (value − weighted mean)
+// weight, summing to 1; weight × (value − weighted mean). Together, one read gets both.
+var<private> win : array<vec2<Kept>, WINDOW>;
 var<private> winVar : f32;
 var<private> winMid : f32;
+
+fn prepareWindow(u : u32, v : u32) {
+  let mid = textureLoad(photos, vec2<i32>(i32(u), i32(v)), params.refLayer, 0).r * 255.0;
+  var sum = 0.0; var mean = 0.0; var k = 0u;
+  for (var y = -REACH; y <= REACH; y = y + STEP) {
+    for (var x = -REACH; x <= REACH; x = x + STEP) {
+      let xi = i32(u) + x; let yi = i32(v) + y;
+      var w = 0.0; var d = 0.0;
+      if (xi >= 0 && yi >= 0 && xi < i32(params.refW) && yi < i32(params.refH)) {
+        d = textureLoad(photos, vec2<i32>(xi, yi), params.refLayer, 0).r * 255.0 - mid;
+        w = exp(-f32(x * x + y * y) * params.bilS - d * d * params.bilC);
+      }
+      win[k] = vec2<Kept>(vec2<f32>(w, d));
+      sum += w; mean += w * d;
+      k = k + 1u;
+    }
+  }
+  mean = mean / sum;
+  var variance = 0.0;
+  for (var j = 0u; j < WINDOW; j = j + 1u) {
+    let w = f32(win[j].x) / sum;
+    let d = f32(win[j].y) - mean;
+    win[j] = vec2<Kept>(vec2<f32>(w, w * d));
+    variance += w * d * d;
+  }
+  winVar = variance; winMid = mid;
+}
 
 // ZNCC cost of plane (depth at (u,v), normal n) against source `si`. `prepareWindow(u, v)` first.
 fn planeCost(si : u32, u : u32, v : u32, depth : f32, n : vec3<f32>) -> f32 {
@@ -124,7 +149,7 @@ fn planeCost(si : u32, u : u32, v : u32, depth : f32, n : vec3<f32>) -> f32 {
   let C = vec3<f32>(H0.z, H1.z, M2.z) + X * (f32(u) - params.rcx) + Y * (f32(v) - params.rcy);
 
   // The warped window is convex, so its corners bound it: one test instead of one a sample.
-  let r = REACH;
+  let r = f32(REACH);
   let c00 = C - X * r - Y * r; let c10 = C + X * r - Y * r;
   let c01 = C - X * r + Y * r; let c11 = C + X * r + Y * r;
   if (min(min(c00.z, c10.z), min(c01.z, c11.z)) <= 1e-9) { return INVALID; } // behind the source
@@ -135,10 +160,21 @@ fn planeCost(si : u32, u : u32, v : u32, depth : f32, n : vec3<f32>) -> f32 {
   if (lo.x < 0.0 || lo.y < 0.0 || hi.x >= size.x || hi.y >= size.y) { return INVALID; } // warp left the source
   // Straight to where the sampler reads. The clamp keeps it off the empty border of the layer.
   let toUv = 1.0 / vec2<f32>(f32(params.maxW), f32(params.maxH));
-  let m = windowSums(
-    vec3<f32>((C.xy + 0.5 * C.z) * toUv, C.z), vec3<f32>((X.xy + 0.5 * X.z) * toUv, X.z), vec3<f32>((Y.xy + 0.5 * Y.z) * toUv, Y.z),
-    0.5 * toUv, (size - 0.5) * toUv, s.layer);
-  let mean = m.x; let square = m.y; let cov = m.z;
+  let first = 0.5 * toUv; let last = (size - 0.5) * toUv;
+  let Cu = vec3<f32>((C.xy + 0.5 * C.z) * toUv, C.z);
+  let Xu = vec3<f32>((X.xy + 0.5 * X.z) * toUv, X.z);
+  let Yu = vec3<f32>((Y.xy + 0.5 * Y.z) * toUv, Y.z);
+  var mean = 0.0; var square = 0.0; var cov = 0.0; var k = 0u;
+  for (var y = -REACH; y <= REACH; y = y + STEP) {
+    let row = Cu + Yu * f32(y);
+    for (var x = -REACH; x <= REACH; x = x + STEP) {
+      let q = row + Xu * f32(x);
+      let g = textureSampleLevel(photos, samp, clamp(q.xy / q.z, first, last), s.layer, 0.0).r * 255.0 - winMid;
+      let w = vec2<f32>(win[k]);
+      mean += w.x * g; square += w.x * g * g; cov += w.y * g;
+      k = k + 1u;
+    }
+  }
   let vs = square - mean * mean;
   if (vs < VAR_FLOOR) { return 2.0; } // textured reference onto a flat source → bad hypothesis
   return 1.0 - clamp(cov / sqrt(winVar * vs), -1.0, 1.0);
@@ -221,7 +257,7 @@ fn regionOffset(r : u32, k : u32) -> vec2<i32> {
 }
 
 // Per-source photometric costs of one hypothesis (INVALID → the max cost 2).
-fn sourceCosts(u : u32, v : u32, depth : f32, n : vec3<f32>, out : ptr<function, array<f32, MAX_SRC>>) {
+fn sourceCosts(u : u32, v : u32, depth : f32, n : vec3<f32>, out : ptr<function, array<Cost, MAX_SRC>>) {
   let ns = min(params.nSrc, MAX_SRC);
   for (var s = 0u; s < ns; s = s + 1u) {
     var c = 2.0;
@@ -229,14 +265,14 @@ fn sourceCosts(u : u32, v : u32, depth : f32, n : vec3<f32>, out : ptr<function,
       c = planeCost(s, u, v, depth, n);
       if (c >= INVALID_THRESH) { c = 2.0; }
     }
-    (*out)[s] = c;
+    (*out)[s] = Cost(c);
   }
 }
 
-fn weightedCost(c : ptr<function, array<f32, MAX_SRC>>, w : ptr<function, array<f32, MAX_SRC>>) -> f32 {
+fn weightedCost(c : ptr<function, array<Cost, MAX_SRC>>, w : ptr<function, array<f32, MAX_SRC>>) -> f32 {
   let ns = min(params.nSrc, MAX_SRC);
   var sw = 0.0; var sc = 0.0;
-  for (var s = 0u; s < ns; s = s + 1u) { sw += (*w)[s]; sc += (*w)[s] * (*c)[s]; }
+  for (var s = 0u; s < ns; s = s + 1u) { sw += (*w)[s]; sc += (*w)[s] * f32((*c)[s]); }
   return select(2.0, sc / sw, sw > 0.0);
 }
 
@@ -293,9 +329,9 @@ fn acmhSweep(u : u32, v : u32, i : u32) {
   }
 
   // 2. The cost matrix, then the view weights (eqs. 2–5).
-  var C : array<array<f32, MAX_SRC>, 9>;
+  var C : array<array<Cost, MAX_SRC>, 9>;
   for (var h = 0u; h < nh; h = h + 1u) {
-    var row : array<f32, MAX_SRC>;
+    var row : array<Cost, MAX_SRC>;
     sourceCosts(u, v, hD[h], hN[h], &row);
     C[h] = row;
   }
@@ -307,7 +343,7 @@ fn acmhSweep(u : u32, v : u32, i : u32) {
   for (var s = 0u; s < ns; s = s + 1u) {
     var good = 0u; var bad = 0u; var sumImp = 0.0;
     for (var h = 1u; h < nh; h = h + 1u) {
-      let c = C[h][s];
+      let c = f32(C[h][s]);
       if (c < tau) { good = good + 1u; sumImp += exp(-c * c / (2.0 * ACMH_BETA * ACMH_BETA)); }
       if (c > ACMH_BAD) { bad = bad + 1u; }
     }
@@ -325,7 +361,7 @@ fn acmhSweep(u : u32, v : u32, i : u32) {
     // pixel on that one view alone.
     for (var s = 0u; s < ns; s = s + 1u) {
       var m = 2.0;
-      for (var h = 0u; h < nh; h = h + 1u) { m = min(m, C[h][s]); }
+      for (var h = 0u; h < nh; h = h + 1u) { m = min(m, f32(C[h][s])); }
       let isPrev = select(0.0, 1.0, s == prev);
       w[s] = (isPrev + 1.0) * exp(-m * m / (2.0 * ACMH_BETA * ACMH_BETA));
     }

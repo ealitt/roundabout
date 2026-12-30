@@ -41,6 +41,7 @@ roundabout-cli cards              Graphics cards
 roundabout-cli models             SAM 2 and SAM 3, and their licenses
 roundabout-cli models get sam3    Read Meta's license, accept it, and download SAM 3
 roundabout-cli models remove sam3
+roundabout-cli models time        How fast SAM 2 reads a photo here
 roundabout-cli mcp                Serve agents over MCP (standard input and output)
 
 Add --json to build, list, examples, levers, cards and models for output that programs can read.";
@@ -279,7 +280,17 @@ fn models_command(a: &Args, json: bool) -> Result<()> {
             Ok(())
         }
         Some("remove") => models::remove(family(a.words.get(1))?),
-        Some(w) => bail!("models {w} is not known. Try: get or remove"),
+        Some("time") => {
+            let begun = std::time::Instant::now();
+            let (own, card) = roundabout_engine::segment::how_fast(&teller(false))?;
+            println!("SAM 2 reads a photo in {own:.2} s on the processor");
+            match card {
+                Ok(s) => println!("and in {s:.2} s on the graphics chip, after {:.0} s to get ready", begun.elapsed().as_secs_f64() - 2.0 * (own + s)),
+                Err(e) => println!("and not on the graphics chip: {e:#}"),
+            }
+            Ok(())
+        }
+        Some(w) => bail!("models {w} is not known. Try: get, remove or time"),
     }
 }
 
