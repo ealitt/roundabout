@@ -1,0 +1,29 @@
+//! Roundabout's engine: photos or video in, a closed colored 3D model out.
+#![allow(unexpected_cfgs)] // from the multiversion macro
+pub mod carve;
+pub mod depth;
+pub mod essential;
+pub mod export;
+pub mod features;
+pub mod ffmpeg;
+pub mod fuse;
+pub mod gpu;
+pub mod job;
+pub mod library;
+pub mod matches;
+pub mod math;
+pub mod model;
+pub mod models;
+pub mod object;
+pub mod paint;
+pub mod photos;
+pub mod picture;
+pub mod pipeline;
+pub mod poisson;
+pub mod quality;
+pub mod segment;
+pub mod sfm;
+pub mod sharp;
+pub mod solid;
+pub mod table;
+pub mod views;

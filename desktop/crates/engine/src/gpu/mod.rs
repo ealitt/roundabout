@@ -1,0 +1,347 @@
+//! The graphics card, through wgpu: Metal on a Mac, DirectX 12 or Vulkan on Windows, Vulkan
+//! on Linux. One set of shaders for all of them.
+//!
+//! Two things keep a card out of trouble, both learned from Spirula Studio's notes on card
+//! crashes: every job is cut to a fraction of a second, by the speed measured so far, since
+//! the system takes a card for hung after about two; and a card that stops answering is
+//! given up on, and the processor does the rest.
+pub mod depth;
+pub mod matcher;
+pub mod sift;
+
+use anyhow::{anyhow, bail, Result};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+pub use wgpu;
+
+/// How long one job on the card may take.
+const JOB: f64 = 0.12;
+const SILENT: Duration = Duration::from_secs(20);
+
+pub struct Gpu {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    pub info: wgpu::AdapterInfo,
+    pub limits: wgpu::Limits,
+    gone: Arc<AtomicBool>,
+    /// Work units a second, by kind of work.
+    speed: Mutex<HashMap<&'static str, f64>>,
+    pool: Pool,
+    seats: (Mutex<usize>, Condvar),
+    sift: OnceLock<sift::Pipes>,
+    matcher: OnceLock<matcher::Pipes>,
+    depth: OnceLock<depth::Pipes>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Card {
+    pub name: String,
+    pub kind: &'static str,
+    pub through: String,
+    pub software: bool,
+}
+
+fn describe(i: &wgpu::AdapterInfo) -> Card {
+    use wgpu::DeviceType::*;
+    let kind = match i.device_type {
+        DiscreteGpu => "graphics card",
+        IntegratedGpu => "built-in graphics",
+        VirtualGpu => "shared graphics",
+        Cpu => "software",
+        Other => "graphics",
+    };
+    Card { name: i.name.clone(), kind, through: format!("{:?}", i.backend), software: i.device_type == Cpu }
+}
+
+fn instance() -> &'static wgpu::Instance {
+    static I: OnceLock<wgpu::Instance> = OnceLock::new();
+    I.get_or_init(|| {
+        let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
+        d.backends = wgpu::Backends::PRIMARY;
+        d.flags = wgpu::InstanceFlags::empty();
+        wgpu::Instance::new(d)
+    })
+}
+
+/// The cards there are, best first.
+pub fn cards() -> Vec<Card> {
+    adapters().iter().map(|a| describe(&a.get_info())).collect()
+}
+fn adapters() -> Vec<wgpu::Adapter> {
+    let mut list = pollster::block_on(instance().enumerate_adapters(wgpu::Backends::PRIMARY));
+    let rank = |a: &wgpu::Adapter| {
+        let i = a.get_info();
+        let kind = match i.device_type {
+            wgpu::DeviceType::DiscreteGpu => 0,
+            wgpu::DeviceType::IntegratedGpu => 1,
+            wgpu::DeviceType::VirtualGpu => 2,
+            wgpu::DeviceType::Other => 3,
+            wgpu::DeviceType::Cpu => 9,
+        };
+        // On Windows the same card shows up twice. DirectX is the better kept road there.
+        (kind, i.backend != wgpu::Backend::Dx12)
+    };
+    list.sort_by_key(rank);
+    list
+}
+
+impl Gpu {
+    /// Opens the best card. A software one is slower than our own processor code, so it only
+    /// counts when `software` allows it, for tests.
+    pub fn open(software: bool) -> Option<Arc<Gpu>> {
+        for a in adapters() {
+            let info = a.get_info();
+            if info.device_type == wgpu::DeviceType::Cpu && !software {
+                continue;
+            }
+            if let Ok(g) = Gpu::on(&a) {
+                return Some(Arc::new(g));
+            }
+        }
+        None
+    }
+    fn on(a: &wgpu::Adapter) -> Result<Gpu> {
+        let has = a.limits();
+        let want = wgpu::Limits {
+            max_buffer_size: has.max_buffer_size,
+            max_storage_buffer_binding_size: has.max_storage_buffer_binding_size,
+            max_texture_dimension_2d: has.max_texture_dimension_2d,
+            max_texture_array_layers: has.max_texture_array_layers,
+            max_compute_workgroups_per_dimension: has.max_compute_workgroups_per_dimension,
+            ..wgpu::Limits::default()
+        };
+        let (device, queue) = pollster::block_on(a.request_device(&wgpu::DeviceDescriptor {
+            label: Some("roundabout"),
+            required_features: wgpu::Features::empty(),
+            required_limits: want.clone(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            ..Default::default()
+        }))?;
+        let gone = Arc::new(AtomicBool::new(false));
+        let g = gone.clone();
+        device.set_device_lost_callback(move |_, _| g.store(true, Ordering::Relaxed));
+        // Errors are read where they happen; one that slips through must not end the app.
+        device.on_uncaptured_error(Arc::new(|e| eprintln!("graphics card: {e}")));
+        Ok(Gpu {
+            info: a.get_info(),
+            limits: device.limits(),
+            device,
+            queue,
+            gone,
+            speed: Mutex::default(),
+            pool: Pool::default(),
+            seats: (Mutex::new(3), Condvar::new()),
+            sift: OnceLock::new(),
+            matcher: OnceLock::new(),
+            depth: OnceLock::new(),
+        })
+    }
+    pub fn card(&self) -> Card {
+        describe(&self.info)
+    }
+    pub fn alive(&self) -> bool {
+        !self.gone.load(Ordering::Relaxed)
+    }
+    /// Largest piece of memory one shader can look at.
+    pub fn most(&self) -> u64 {
+        (self.limits.max_storage_buffer_binding_size as u64).min(self.limits.max_buffer_size)
+    }
+
+    /// A few threads at a time keep the card busy and its memory free.
+    pub fn seat(&self) -> Seat<'_> {
+        let mut free = self.seats.0.lock().unwrap();
+        while *free == 0 {
+            free = self.seats.1.wait(free).unwrap();
+        }
+        *free -= 1;
+        Seat(self)
+    }
+
+    pub fn buffer(&self, size: u64, usage: wgpu::BufferUsages) -> Buf<'_> {
+        self.pool.take(&self.device, size, usage, self)
+    }
+    /// A buffer with this in it.
+    pub fn filled(&self, data: &[u8], usage: wgpu::BufferUsages) -> Buf<'_> {
+        let b = self.buffer(data.len() as u64, usage | wgpu::BufferUsages::COPY_DST);
+        self.queue.write_buffer(&b, 0, data);
+        b
+    }
+    pub fn uniform<T: bytemuck::Pod>(&self, v: &T) -> Buf<'_> {
+        self.filled(bytemuck::bytes_of(v), wgpu::BufferUsages::UNIFORM)
+    }
+    pub fn pipeline(&self, module: &wgpu::ShaderModule, entry: &str) -> wgpu::ComputePipeline {
+        self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: None, module, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
+    }
+    pub fn module(&self, code: &str) -> wgpu::ShaderModule {
+        self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(code.into()) })
+    }
+    /// One pass of one shader.
+    pub fn pass(&self, encoder: &mut wgpu::CommandEncoder, pipe: &wgpu::ComputePipeline, bind: &[(u32, wgpu::BindingResource)], groups: (u32, u32)) {
+        let entries: Vec<_> = bind.iter().map(|(b, r)| wgpu::BindGroupEntry { binding: *b, resource: r.clone() }).collect();
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipe.get_bind_group_layout(0), entries: &entries });
+        let mut p = encoder.begin_compute_pass(&Default::default());
+        p.set_pipeline(pipe);
+        p.set_bind_group(0, &group, &[]);
+        p.dispatch_workgroups(groups.0, groups.1, 1);
+    }
+    pub fn encoder(&self) -> wgpu::CommandEncoder {
+        self.device.create_command_encoder(&Default::default())
+    }
+
+    /// Waits for work that was handed in. A card that stays silent is given up on.
+    pub fn wait(&self, for_: Option<wgpu::SubmissionIndex>) -> Result<()> {
+        if !self.alive() {
+            bail!("the graphics card went away");
+        }
+        match self.device.poll(wgpu::PollType::Wait { submission_index: for_, timeout: Some(SILENT) }) {
+            Ok(_) if self.alive() => Ok(()),
+            Ok(_) => Err(anyhow!("the graphics card went away")),
+            Err(e) => {
+                self.gone.store(true, Ordering::Relaxed);
+                Err(anyhow!("the graphics card stopped answering ({e:?})"))
+            }
+        }
+    }
+    /// Runs the rest of `encoder`, then reads these parts of buffers back.
+    pub fn read(&self, mut encoder: wgpu::CommandEncoder, parts: &[(&wgpu::Buffer, u64, u64)]) -> Result<Vec<u8>> {
+        let total: u64 = parts.iter().map(|p| p.2).sum();
+        let back = self.buffer(total, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+        let mut at = 0;
+        for (b, from, len) in parts {
+            encoder.copy_buffer_to_buffer(b, *from, &back, at, *len);
+            at += len;
+        }
+        let ticket = self.queue.submit([encoder.finish()]);
+        let (tell, told) = mpsc::channel();
+        let slice = back.slice(..total);
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            tell.send(r).ok();
+        });
+        self.wait(ticket)?;
+        // Another thread's wait may be the one that calls back, so give it a moment.
+        told.recv_timeout(SILENT).map_err(|_| anyhow!("the graphics card stopped answering"))??;
+        let out = slice.get_mapped_range()?.to_vec();
+        back.unmap();
+        Ok(out)
+    }
+
+    /// Runs `work` and turns what the card complains about into an error.
+    pub fn guarded<T>(&self, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        if !self.alive() {
+            bail!("the graphics card went away");
+        }
+        let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let valid = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let out = work();
+        let bad = [pollster::block_on(valid.pop()), pollster::block_on(memory.pop())].into_iter().flatten().next();
+        match bad {
+            Some(e) => Err(anyhow!("graphics card: {e}")),
+            None => out,
+        }
+    }
+
+    /// How many units of this kind of work fit in one job, from what earlier ones took.
+    pub fn ration(&self, kind: &'static str, first: f64) -> f64 {
+        self.speed.lock().unwrap().get(kind).map_or(first, |s| s * JOB)
+    }
+    pub fn learn(&self, kind: &'static str, units: f64, since: Instant) {
+        let now = units / since.elapsed().as_secs_f64().max(1e-4);
+        let mut all = self.speed.lock().unwrap();
+        let s = all.entry(kind).or_insert(now);
+        // Speeding up is taken on slowly, slowing down at once.
+        *s = if now < *s { now } else { 0.6 * *s + 0.4 * now };
+    }
+}
+
+pub struct Seat<'a>(&'a Gpu);
+impl Drop for Seat<'_> {
+    fn drop(&mut self) {
+        *self.0.seats.0.lock().unwrap() += 1;
+        self.0.seats.1.notify_one();
+    }
+}
+
+/// Many small uniforms in one buffer, written once before the work is handed in.
+pub struct Slots<'a> {
+    buffer: Buf<'a>,
+    data: std::cell::RefCell<Vec<u8>>,
+    room: usize,
+}
+const SLOT: usize = 256;
+impl<'a> Slots<'a> {
+    pub fn new(gpu: &'a Gpu, room: usize) -> Self {
+        Slots { buffer: gpu.buffer((room * SLOT) as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST), data: Default::default(), room }
+    }
+    pub fn put<T: bytemuck::Pod>(&self, v: &T) -> wgpu::BindingResource<'_> {
+        let mut d = self.data.borrow_mut();
+        let at = d.len();
+        assert!(at / SLOT < self.room, "too few slots");
+        d.extend_from_slice(bytemuck::bytes_of(v));
+        d.resize(at + SLOT, 0);
+        self.buffer.part(at as u64, std::mem::size_of::<T>() as u64)
+    }
+    /// Starts over, once the work that used them is done.
+    pub fn reset(&self) {
+        self.data.borrow_mut().clear();
+    }
+    pub fn write(&self) {
+        self.buffer.gpu.queue.write_buffer(&self.buffer, 0, &self.data.borrow());
+    }
+}
+
+// ── Buffers, used again ─────────────────────────────────────────────────────────
+// Photos of a set are the same size, so what one needed the next one needs too. Making and
+// clearing hundreds of megabytes for each would cost more than some of the work itself.
+#[derive(Default)]
+struct Pool {
+    free: Mutex<HashMap<(u64, wgpu::BufferUsages), Vec<wgpu::Buffer>>>,
+}
+const KEPT: usize = 4;
+impl Pool {
+    fn take<'a>(&self, device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages, gpu: &'a Gpu) -> Buf<'a> {
+        // Rounded up to one of eight steps per doubling.
+        let s = size.max(256);
+        let step = (s.next_power_of_two() >> 4).max(256);
+        let size = s.div_ceil(step) * step;
+        let hit = self.free.lock().unwrap().get_mut(&(size, usage)).and_then(Vec::pop);
+        let buffer = hit.unwrap_or_else(|| device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false }));
+        Buf { buffer: Some(buffer), usage, gpu }
+    }
+}
+/// A buffer that goes back into the pool.
+pub struct Buf<'a> {
+    buffer: Option<wgpu::Buffer>,
+    usage: wgpu::BufferUsages,
+    gpu: &'a Gpu,
+}
+impl std::ops::Deref for Buf<'_> {
+    type Target = wgpu::Buffer;
+    fn deref(&self) -> &wgpu::Buffer {
+        self.buffer.as_ref().unwrap()
+    }
+}
+impl Buf<'_> {
+    pub fn part(&self, from: u64, len: u64) -> wgpu::BindingResource<'_> {
+        wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: self, offset: from, size: wgpu::BufferSize::new(len.max(4)) })
+    }
+}
+impl Drop for Buf<'_> {
+    fn drop(&mut self) {
+        let b = self.buffer.take().unwrap();
+        let mut free = self.gpu.pool.free.lock().unwrap();
+        let list = free.entry((b.size(), self.usage)).or_default();
+        if list.len() < KEPT && self.gpu.alive() {
+            list.push(b);
+        } else {
+            b.destroy();
+        }
+    }
+}
+impl Gpu {
+    /// Lets go of the spare buffers, between steps that need different ones.
+    pub fn tidy(&self) {
+        self.pool.free.lock().unwrap().clear();
+    }
+}

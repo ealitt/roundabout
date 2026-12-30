@@ -1,0 +1,17 @@
+# From WebSfM (MIT, Felix Dahle), with its browser bindings taken out. See ../LICENSE.
+[package]
+name = "matching"
+version = "0.1.0"
+edition = "2021"
+description = "Two-photo geometry checks (MAGSAC++), from WebSfM"
+license = "MIT"
+
+[lints.rust]
+unused = "allow"
+dead_code = "allow"
+
+[lints.clippy]
+all = "allow"
+
+[dependencies]
+libm = "0.2"

@@ -1,0 +1,22 @@
+# From WebSfM (MIT, Felix Dahle), with its browser bindings taken out. See ../LICENSE.
+[package]
+name = "reconstruction"
+version = "0.1.0"
+edition = "2021"
+description = "Pose, bundle adjustment and geometry solvers, from WebSfM"
+license = "MIT"
+
+[features]
+default = ["threads"]
+bench = []
+threads = []
+
+[lints.rust]
+unused = "allow"
+dead_code = "allow"
+
+[lints.clippy]
+all = "allow"
+
+[dependencies]
+rayon = "1.10"
