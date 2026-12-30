@@ -16,7 +16,7 @@ The Mac apps need macOS 13. Scans from an earlier version stay where they are.
 - **No more stop while coloring.** Now and then a large model ended with an error in its last step.
 - **Cutting out the object is quicker** where SAM runs on the processor: it outlines 12 photos there in place of 32.
 - **Six example scans** come with the app, with their credits.
-- **An app for Apple silicon alone**, with faster depth and matching on its graphics chip.
+- **An app for Apple silicon alone.** Measuring depth, the longest step, takes about a fifth less time on its graphics chip.
 - **Look at your pictures large**, and go through them with the left and right keys. The tick on a picture leaves it out.
 - **Settings**, behind the cog: light or dark, and the toolbar on the left or the right.
 - **A log** of every step with its time and memory, to see where a build gets stuck. Turn it on in the settings.

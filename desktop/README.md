@@ -50,10 +50,11 @@ iPhone LiDAR files are read by the [web app](../README.md), not by this one yet.
 - Depth is measured on any graphics card through Vulkan, Metal or DirectX 12, in small pieces so the
   screen stays smooth. Without a card, every step runs on all processor cores.
 - The app for Apple silicon is built for its processor, and its graphics chip works with half-size numbers
-  where that changes nothing in the result.
+  where they do. **Time the desktop app** under Actions measures each step on a real one.
 - A quick look finds which pictures belong together, and only those are compared in full.
 - The surface builder works in blocks, only near the surface, on all cores.
-- SAM runs on Core ML on Apple silicon, and on the processor elsewhere. With a DirectML or CUDA build of
+- SAM starts on the processor. On Apple silicon, Core ML gets ready meanwhile and takes over where it is
+  faster; `roundabout-cli models time` tells. With a DirectML or CUDA build of
   ONNX Runtime next to the app, it uses that where it is faster.
 
 ## Build it
