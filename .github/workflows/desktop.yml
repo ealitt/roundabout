@@ -196,12 +196,17 @@ jobs:
         run: |
           mkdir -p pack roundabout && cp target/release/roundabout target/release/roundabout-cli packaging/roundabout.desktop roundabout/ && cp packaging/icon.png roundabout/roundabout.png && cp -r out/* roundabout/
           tar czf pack/Roundabout-linux.tar.gz roundabout
-      - name: The packed app starts, and finds its parts
+      - name: The packed app builds a model from a video, with a cut-out
         if: matrix.pack
         run: |
           case "$RUNNER_OS" in macOS) d=Roundabout.app/Contents/MacOS;; Windows) d=Roundabout;; *) d=roundabout;; esac
+          # From here on, only what is in the package.
+          unset ROUNDABOUT_ONNX ROUNDABOUT_FFMPEG ROUNDABOUT_DXC
+          export ROUNDABOUT_DATA="$PWD/smoke"
           $d/roundabout-cli models
           $d/roundabout-cli cards
+          $d/roundabout-cli build ../public/examples/drone/drone.mp4 --cut auto --out smoke.3mf
+          test -s smoke.3mf
       - uses: actions/upload-artifact@v4
         if: matrix.pack
         with:
