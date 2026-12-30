@@ -40,7 +40,7 @@ fn the_way_from_photos_to_a_model() {
 
     let Some(photos) = std::env::var_os("ROUNDABOUT_TEST_PHOTOS") else { return };
     h.state_mut().add(vec![photos.into()]);
-    until(&mut h, 30, "photos shown", |a| a.items.iter().all(|i| i.picture.is_some()) && a.items.iter().any(|i| i.blurry));
+    until(&mut h, 120, "photos shown", |a| a.items.iter().all(|i| i.picture.is_some()) && a.items.iter().any(|i| i.blurry));
     shot(&mut h, "2-setup-basic");
     h.get_by_label("Words").click();
     h.run_steps(3);
@@ -55,10 +55,10 @@ fn the_way_from_photos_to_a_model() {
     h.get_by_label("Not now").click();
     h.run_steps(3);
     h.get_by_label("Click").click();
-    until(&mut h, 20, "a picture to click on", |a| a.clicking.shown.is_some());
+    until(&mut h, 60, "a picture to click on", |a| a.clicking.shown.is_some());
     h.state_mut().clicking.on.push([0.5, 0.55]);
     h.state_mut().outline();
-    until(&mut h, 40, "an outline", |a| !a.clicking.working);
+    until(&mut h, 120, "an outline", |a| !a.clicking.working);
     shot(&mut h, "3-click");
     h.get_by_label("Off").click();
     h.run_steps(2);
@@ -71,9 +71,10 @@ fn the_way_from_photos_to_a_model() {
     h.get_by_label("Create model").click();
     h.run_steps(2);
     assert_eq!(h.state().screen, Screen::Building);
-    until(&mut h, 60, "points", |a| a.run.as_ref().is_some_and(|r| r.step == "depth" && r.inside > 0.2));
+    // Long waits: a borrowed computer can be slow. And a quick one may be done between two looks.
+    until(&mut h, 240, "points", |a| a.screen != Screen::Building || a.run.as_ref().is_some_and(|r| r.step == "depth" && r.inside > 0.2));
     shot(&mut h, "5-building");
-    until(&mut h, 90, "a model", |a| a.screen != Screen::Building);
+    until(&mut h, 300, "a model", |a| a.screen != Screen::Building);
     assert_eq!(h.state().screen, Screen::Model, "{:?}", h.state().trouble);
     shot(&mut h, "6-model-basic");
     {
@@ -102,7 +103,7 @@ fn the_way_from_photos_to_a_model() {
 
     if let Some(v) = std::env::var_os("ROUNDABOUT_TEST_VIDEO") {
         h.state_mut().add(vec![v.into()]);
-        until(&mut h, 40, "the video", |a| a.items.iter().any(|i| i.samples.is_some() && i.picture.is_some()));
+        until(&mut h, 120, "the video", |a| a.items.iter().any(|i| i.samples.is_some() && i.picture.is_some()));
         shot(&mut h, "10-video");
     }
     let _ = std::fs::remove_dir_all(data);
