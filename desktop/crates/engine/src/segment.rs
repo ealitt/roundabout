@@ -568,12 +568,16 @@ impl Scene<'_> {
     }
 }
 
+/// Photos to outline: a few do, more make the edge cleaner. More only where a card reads
+/// them, since the processor takes seconds for each.
+const FEW: usize = 12;
+const MANY: usize = 32;
+
 /// The object's outline in up to 32 placed photos.
 pub fn cut_out(scene: &Scene, hint: &Hint, card: bool, job: &Job) -> Result<Outlines> {
     let name = |i: usize| scene.cams[i].name.clone();
     let photo = |i: usize| scene.photos[scene.cams[i].photo].load(1536);
     let mut masks = Outlines::new();
-    let most = if card { 32 } else { 12 };
     let mut start = 0.05;
     let mut prompts = None;
     match hint {
@@ -581,10 +585,18 @@ pub fn cut_out(scene: &Scene, hint: &Hint, card: bool, job: &Job) -> Result<Outl
             let mut sam = Sam3::open(words, card, job)?;
             // Where the points are says which of several finds is meant.
             let near: HashMap<usize, Prompt> = scene.prompts(&masks, false).into_iter().collect();
-            let some = evenly(&(0..scene.cams.len()).collect::<Vec<_>>(), if card { 32 } else { 8 });
+            let mut some = evenly(&(0..scene.cams.len()).collect::<Vec<_>>(), MANY);
+            let first = evenly(&some, 8);
+            some.retain(|i| !first.contains(i));
+            some.splice(0..0, first.iter().copied());
+            let mut looked = 0;
             for (k, i) in some.iter().enumerate() {
                 job.check()?;
-                job.progress("cutout", 0.05 + 0.6 * k as f64 / some.len() as f64, format!("Looking for “{words}”, photo {} of {}", k + 1, some.len()));
+                if k >= first.len() && !sam.vision.on_card {
+                    break;
+                }
+                looked = k + 1;
+                job.progress("cutout", 0.05 + 0.6 * k as f64 / some.len() as f64, format!("Looking for “{words}”, photo {} of {}", k + 1, if sam.vision.on_card { some.len() } else { first.len() }));
                 let found = sam.find(&photo(*i)?)?;
                 let fits = |f: &Found| {
                     let on = near.get(i).map_or(&[][..], |p| &p.on);
@@ -594,11 +606,11 @@ pub fn cut_out(scene: &Scene, hint: &Hint, card: bool, job: &Job) -> Result<Outl
                     masks.insert(name(*i), f.outline);
                 }
             }
-            job.log(format!("“{words}” in {} of {} photos", masks.len(), some.len()));
+            job.log(format!("“{words}” in {} of {looked} photos", masks.len()));
             if masks.is_empty() {
                 return Err(trouble("no-words", format!("no photo showed “{words}”")));
             }
-            if masks.len() * 2 >= some.len() || masks.len() >= 12 {
+            if masks.len() * 2 >= looked || masks.len() >= FEW {
                 return Ok(masks);
             }
             start = 0.65;
@@ -618,22 +630,28 @@ pub fn cut_out(scene: &Scene, hint: &Hint, card: bool, job: &Job) -> Result<Outl
         Some(p) => p,
         None => (scene.prompts(&masks, masks.len() < 3), Sam2::open(card, job)?),
     };
-    // From one side only that side's points are known, so the far photos come second.
+    // From one side only that side's points are known, so the far photos come second. A
+    // last round adds more where a card has taken over by then.
     let rounds = if matches!(hint, Hint::Auto) { 1 } else { 2 };
-    for round in 0..rounds {
+    for round in 0..=rounds {
+        let more = round == rounds;
+        if more && !sam.image.on_card {
+            break;
+        }
+        if round > 0 {
+            list = scene.prompts(&masks, false);
+        }
         list.retain(|(i, _)| !masks.contains_key(&scene.cams[*i].name));
-        let room = most.max(masks.len()) - masks.len();
+        let room = (if more { MANY } else { FEW }).saturating_sub(masks.len());
         let todo = evenly(&list, if round + 1 < rounds { room.div_ceil(2) } else { room });
+        let (from, to) = if more { (0.9, 1.0) } else { (0.9 * round as f64 / rounds as f64, 0.9 * (round + 1) as f64 / rounds as f64) };
         for (k, (i, p)) in todo.iter().enumerate() {
             job.check()?;
-            job.progress("cutout", start + (1.0 - start) * (round as f64 + k as f64 / todo.len() as f64) / rounds as f64, format!("Outlining photo {} of {}", k + 1, todo.len()));
+            job.progress("cutout", start + (1.0 - start) * (from + (to - from) * k as f64 / todo.len() as f64), format!("Outlining photo {} of {}", k + 1, todo.len()));
             let f = sam.cut(&name(*i), &|| photo(*i), p)?;
             if f.sound() {
                 masks.insert(name(*i), f.outline);
             }
-        }
-        if round + 1 < rounds {
-            list = scene.prompts(&masks, false);
         }
     }
     job.log(format!("{} outlines, {}", masks.len(), if sam.image.on_card { "on the graphics card" } else { "on the processor" }));
