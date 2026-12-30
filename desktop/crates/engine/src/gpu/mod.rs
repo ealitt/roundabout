@@ -22,7 +22,7 @@ const SILENT: Duration = Duration::from_secs(20);
 const COMPILE: Duration = Duration::from_secs(40);
 
 
-/// For comparing: ROUNDABOUT_TUNING=guarded,full,bytes turns single improvements off.
+/// For comparing: ROUNDABOUT_TUNING=guarded,full turns single improvements off.
 fn tuning(word: &str) -> bool {
     std::env::var("ROUNDABOUT_TUNING").is_ok_and(|t| t.split(',').any(|x| x == word))
 }
@@ -31,8 +31,6 @@ pub struct Maker {
     device: wgpu::Device,
     /// The card works with half-size numbers, as Apple's and most newer ones do.
     pub half: bool,
-    /// Apple's own chip.
-    pub apple: bool,
 }
 impl Maker {
     pub fn pipeline(&self, module: &wgpu::ShaderModule, entry: &str) -> wgpu::ComputePipeline {
@@ -67,7 +65,8 @@ pub struct Gpu {
     seats: (Mutex<usize>, Condvar),
     sift: OnceLock<Option<sift::Pipes>>,
     matcher: OnceLock<Option<matcher::Pipes>>,
-    depth: OnceLock<Option<depth::Pipes>>,
+    /// By the size of the window, its step, and the way to sweep.
+    depth: Mutex<HashMap<(i32, i32, bool), Arc<OnceLock<Option<depth::Pipes>>>>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -195,7 +194,7 @@ impl Gpu {
             seats: (Mutex::new(3), Condvar::new()),
             sift: OnceLock::new(),
             matcher: OnceLock::new(),
-            depth: OnceLock::new(),
+            depth: Mutex::default(),
         })
     }
     pub fn card(&self) -> Card {
@@ -236,7 +235,7 @@ impl Gpu {
     pub fn compiled<'a, T: Send + 'static>(&self, slot: &'a OnceLock<Option<T>>, make: impl FnOnce(&Maker) -> T + Send + 'static) -> Result<&'a T> {
         slot.get_or_init(|| {
             let (tell, done) = mpsc::channel();
-            let maker = Maker { device: self.device.clone(), half: self.device.features().contains(wgpu::Features::SHADER_F16), apple: (self.info.backend == wgpu::Backend::Metal && cfg!(target_arch = "aarch64") && !tuning("bytes")) || tuning("floats") };
+            let maker = Maker { device: self.device.clone(), half: self.device.features().contains(wgpu::Features::SHADER_F16) };
             std::thread::spawn(move || {
                 let _ = tell.send(make(&maker));
             });

@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       apple_silicon:
-        description: Only test and time it, on an Apple silicon Mac
+        description: Only build and test it, on an Apple silicon Mac
         type: boolean
         default: false
 permissions:
@@ -32,7 +32,7 @@ jobs:
           && '[{"os":"macos-15","name":"apple-silicon-test","pack":true}]'
           || '[{"os":"macos-15-intel","name":"mac","pack":true},{"os":"windows-latest","name":"windows","pack":true},{"os":"ubuntu-22.04","name":"linux","pack":true}]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ inputs.apple_silicon && 90 || 60 }}
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -168,23 +168,6 @@ jobs:
           else
             cargo build --release --bins
           fi
-      - name: How long each step takes on Apple silicon
-        if: inputs.apple_silicon
-        env:
-          ROUNDABOUT_DATA: ${{ github.workspace }}/timing
-        run: |
-          # Each improvement on its own, on the same computer: names say what is turned off.
-          for t in guarded,full,bytes full,bytes bytes none guarded,full,bytes none; do
-            ROUNDABOUT_TUNING=$t target/aarch64-apple-darwin/release/roundabout-cli build ../public/examples/hound --quality medium --name "$t"
-          done
-          target/aarch64-apple-darwin/release/roundabout-cli build ../public/examples/hound --quality high --name high
-          python - <<'E'
-          import glob, json, os
-          for f in sorted(glob.glob(os.environ['ROUNDABOUT_DATA'] + '/scans/*/scan.json')):
-              e = json.load(open(f)); f = e['facts']
-              print(e['name'], f['quality'], f['device'], round(f['seconds']), 's', f['triangles'], 'triangles', 'closed' if f['closed'] else 'open')
-              for k, t in f['spent']: print('   ', k, round(t, 1))
-          E
       - name: What this computer has
         run: cargo run --profile quick --bin roundabout-cli -- cards
       - uses: actions/upload-artifact@v4

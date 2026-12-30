@@ -10,9 +10,15 @@
 // nn2Tile: one workgroup owns 64 rows of A and streams all of B in tiles of 64 columns, 16
 // x 16 threads with 4 x 4 products each. colReduce folds the column partials together.
 
-// match_bytes.wgsl or match_floats.wgsl goes in front, with the way to multiply.
-
 alias Vec = vec4<u32>; // 16 bytes
+alias Acc = u32;
+fn enc(v: Vec) -> vec4<u32> { return v; }
+fn dec(v: vec4<u32>) -> Vec { return v; }
+fn dotv(a: Vec, b: Vec) -> Acc {
+  return dot4U8Packed(a.x, b.x) + dot4U8Packed(a.y, b.y) + dot4U8Packed(a.z, b.z) + dot4U8Packed(a.w, b.w);
+}
+fn dots(acc: vec4<Acc>) -> vec4<f32> { return vec4<f32>(acc); }
+
 struct Params {
   nA: u32,
   nB: u32,
@@ -116,11 +122,11 @@ fn nn2Tile(@builtin(local_invocation_id) lid: vec3<u32>,
       let ar = rowBase + lr;
       var av = Vec();
       if (ar < P.nA) { av = A[ar * vecs + k0 + lk]; }
-      sh[t] = av;
+      sh[t] = enc(av);
       let bc = colBase + lr;
       var bv = Vec();
       if (bc < P.nB) { bv = B[bc * vecs + k0 + lk]; }
-      sh[256u + t] = bv;
+      sh[256u + t] = enc(bv);
       workgroupBarrier();
 
       for (var kk = 0u; kk < KV; kk++) {

@@ -4,6 +4,11 @@
 // in red-black sweeps, and is refined by ever smaller changes. The view selection is ACMH's
 // (Xu and Tao 2019), or the mean of the best K photos.
 
+// In front of this go, from gpu/depth.rs: `Kept`, WINDOW (samples in a window), ACMH (which of
+// the two ways to sweep), and the two window functions written out sample by sample. A loop
+// over the window waits for each picture sample before it asks for the next, and its numbers
+// end up in slow memory.
+
 const PI : f32 = 3.14159265359;
 const HALF_PI : f32 = 1.57079632679;
 const MAX_SRC : u32 = 16u;
@@ -97,38 +102,10 @@ fn perturbNormal(s : ptr<function, u32>, n : vec3<f32>, ray : vec3<f32>, shrink 
 // Everything about the reference window is worked out once per pixel instead of once per
 // plane and photo: the weights, the centered values and their variance. That leaves one
 // texture read per sample instead of two, and no exponential.
-var<private> winW : array<Kept, 121>; // weights, summing to 1
-var<private> winR : array<Kept, 121>; // weight × (value − weighted mean)
+var<private> winW : array<Kept, WINDOW>; // weights, summing to 1
+var<private> winR : array<Kept, WINDOW>; // weight × (value − weighted mean)
 var<private> winVar : f32;
 var<private> winMid : f32;
-
-fn prepareWindow(u : u32, v : u32) {
-  let w0 = -((params.radius / params.wstep) * params.wstep);
-  let mid = textureLoad(photos, vec2<i32>(i32(u), i32(v)), params.refLayer, 0).r * 255.0;
-  var sum = 0.0; var mean = 0.0; var k = 0u;
-  for (var y = w0; y <= -w0; y = y + params.wstep) {
-    for (var x = w0; x <= -w0; x = x + params.wstep) {
-      let xi = i32(u) + x; let yi = i32(v) + y;
-      var w = 0.0; var d = 0.0;
-      if (xi >= 0 && yi >= 0 && xi < i32(params.refW) && yi < i32(params.refH)) {
-        d = textureLoad(photos, vec2<i32>(xi, yi), params.refLayer, 0).r * 255.0 - mid;
-        w = exp(-f32(x * x + y * y) * params.bilS - d * d * params.bilC);
-      }
-      winW[k] = Kept(w); winR[k] = Kept(d);
-      sum += w; mean += w * d;
-      k = k + 1u;
-    }
-  }
-  mean = mean / sum;
-  var variance = 0.0;
-  for (var j = 0u; j < k; j = j + 1u) {
-    let w = f32(winW[j]) / sum;
-    let d = f32(winR[j]) - mean;
-    winW[j] = Kept(w); winR[j] = Kept(w * d);
-    variance += w * d * d;
-  }
-  winVar = variance; winMid = mid;
-}
 
 // ZNCC cost of plane (depth at (u,v), normal n) against source `si`. `prepareWindow(u, v)` first.
 fn planeCost(si : u32, u : u32, v : u32, depth : f32, n : vec3<f32>) -> f32 {
@@ -148,8 +125,7 @@ fn planeCost(si : u32, u : u32, v : u32, depth : f32, n : vec3<f32>) -> f32 {
   let C = vec3<f32>(H0.z, H1.z, M2.z) + X * (f32(u) - params.rcx) + Y * (f32(v) - params.rcy);
 
   // The warped window is convex, so its corners bound it: one test instead of one a sample.
-  let w0 = -((params.radius / params.wstep) * params.wstep);
-  let r = f32(-w0);
+  let r = REACH;
   let c00 = C - X * r - Y * r; let c10 = C + X * r - Y * r;
   let c01 = C - X * r + Y * r; let c11 = C + X * r + Y * r;
   if (min(min(c00.z, c10.z), min(c01.z, c11.z)) <= 1e-9) { return INVALID; } // behind the source
@@ -158,22 +134,12 @@ fn planeCost(si : u32, u : u32, v : u32, depth : f32, n : vec3<f32>) -> f32 {
   let hi = max(max(p00, p10), max(p01, p11));
   let size = vec2<f32>(f32(s.w), f32(s.h));
   if (lo.x < 0.0 || lo.y < 0.0 || hi.x >= size.x || hi.y >= size.y) { return INVALID; } // warp left the source
-  let layer = s.layer;
+  // Straight to where the sampler reads. The clamp keeps it off the empty border of the layer.
   let toUv = 1.0 / vec2<f32>(f32(params.maxW), f32(params.maxH));
-  let top = size - 1.0;
-  var mean = 0.0; var square = 0.0; var cov = 0.0; var k = 0u;
-  for (var y = w0; y <= -w0; y = y + params.wstep) {
-    let row = C + Y * f32(y);
-    for (var x = w0; x <= -w0; x = x + params.wstep) {
-      let xs = row + X * f32(x);
-      // Clamp to the valid region so bilinear never reaches the layer's zero pad.
-      let at = clamp(xs.xy / xs.z, vec2<f32>(0.0), top);
-      let g = textureSampleLevel(photos, samp, (at + 0.5) * toUv, layer, 0.0).r * 255.0 - winMid;
-      let w = f32(winW[k]);
-      mean += w * g; square += w * g * g; cov += f32(winR[k]) * g;
-      k = k + 1u;
-    }
-  }
+  let m = windowSums(
+    vec3<f32>((C.xy + 0.5 * C.z) * toUv, C.z), vec3<f32>((X.xy + 0.5 * X.z) * toUv, X.z), vec3<f32>((Y.xy + 0.5 * Y.z) * toUv, Y.z),
+    0.5 * toUv, (size - 0.5) * toUv, s.layer);
+  let mean = m.x; let square = m.y; let cov = m.z;
   let vs = square - mean * mean;
   if (vs < VAR_FLOOR) { return 2.0; } // textured reference onto a flat source → bad hypothesis
   return 1.0 - clamp(cov / sqrt(winVar * vs), -1.0, 1.0);
@@ -465,7 +431,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     return;
   }
 
-  if (params.acmh == 1u) {
+  if (ACMH) {
     acmhSweep(u, v, i);
     return;
   }

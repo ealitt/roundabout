@@ -51,11 +51,44 @@ struct Ctrl {
     pad: [u32; 3],
 }
 
-/// Each pixel keeps a window of numbers to itself. Half-size ones do for that, and leave the
-/// card more room to work on many pixels at once.
-fn code(half: bool) -> String {
-    let c = include_str!("../shaders/depth.wgsl");
-    if half { format!("enable f16;\nalias Kept = f16;\n{c}") } else { format!("alias Kept = f32;\n{c}") }
+/// The shader for one size of window, with both of its loops over the window written out.
+/// Each pixel keeps that window to itself. Half-size numbers do for that, and leave the card
+/// more room to work on many pixels at once.
+fn code(half: bool, radius: i32, step: i32, thorough: bool) -> String {
+    use std::fmt::Write;
+    let reach = radius / step * step;
+    let line: Vec<i32> = (-reach..=reach).step_by(step as usize).collect();
+    let spots: Vec<(i32, i32)> = line.iter().flat_map(|y| line.iter().map(move |x| (*x, *y))).collect();
+    let mut c = String::from(if half { "enable f16;\nalias Kept = f16;\n" } else { "alias Kept = f32;\n" });
+    let _ = writeln!(c, "const WINDOW = {}u;\nconst REACH = {reach}.0;\nconst ACMH = {thorough};", spots.len());
+    c += include_str!("../shaders/depth.wgsl");
+    // The weight of every sample and its brightness around the weighted mean.
+    c += "fn prepareWindow(u : u32, v : u32) {
+  let at = vec2<i32>(i32(u), i32(v)); let size = vec2<i32>(i32(params.refW), i32(params.refH));
+  let mid = textureLoad(photos, at, params.refLayer, 0).r * 255.0;
+  var sum = 0.0; var mean = 0.0;\n";
+    for (k, (x, y)) in spots.iter().enumerate() {
+        let _ = writeln!(c, "  let p{k} = at + vec2<i32>({x}, {y});\n  let d{k} = textureLoad(photos, clamp(p{k}, vec2<i32>(0), size - 1), params.refLayer, 0).r * 255.0 - mid;");
+        let _ = writeln!(c, "  let w{k} = select(0.0, exp(-{}.0 * params.bilS - d{k} * d{k} * params.bilC), all(p{k} >= vec2<i32>(0)) && all(p{k} < size));\n  sum += w{k}; mean += w{k} * d{k};", x * x + y * y);
+    }
+    c += "  let by = 1.0 / sum; mean *= by;\n  var variance = 0.0;\n";
+    for k in 0..spots.len() {
+        let _ = writeln!(c, "  let e{k} = d{k} - mean; let r{k} = w{k} * by * e{k}; winW[{k}] = Kept(w{k} * by); winR[{k}] = Kept(r{k}); variance += r{k} * e{k};");
+    }
+    c += "  winVar = variance; winMid = mid;\n}\n";
+    // The sums over the window's picture in another photo, a row at a time.
+    c += "fn windowSums(C : vec3<f32>, X : vec3<f32>, Y : vec3<f32>, lo : vec2<f32>, hi : vec2<f32>, layer : i32) -> vec3<f32> {\n  var m = vec3<f32>(0.0);\n";
+    for (j, y) in line.iter().enumerate() {
+        let _ = writeln!(c, "  let row{j} = C + Y * {y}.0;");
+        let row = j * line.len()..(j + 1) * line.len();
+        for (k, x) in row.clone().zip(&line) {
+            let _ = writeln!(c, "  let q{k} = row{j} + X * {x}.0;\n  let g{k} = textureSampleLevel(photos, samp, clamp(q{k}.xy / q{k}.z, lo, hi), layer, 0.0).r * 255.0 - winMid;");
+        }
+        for k in row {
+            let _ = writeln!(c, "  let t{k} = f32(winW[{k}]) * g{k}; m += vec3<f32>(t{k}, t{k} * g{k}, f32(winR[{k}]) * g{k});");
+        }
+    }
+    c + "  return m;\n}\n"
 }
 
 /// The photos at every size of the pyramid, coarsest first, on the card.
@@ -112,8 +145,10 @@ impl<'a> Stack<'a> {
     /// One photo, from the coarsest size to the finest.
     pub fn measure(&self, levels: &[Vec<Flat>], task: &Task, plan: &Plan) -> Result<Raw> {
         let gpu = self.gpu;
-        let pipes = gpu.compiled(&gpu.depth, |gpu| Pipes {
-            main: gpu.pipeline(&gpu.module(&code(gpu.half)), "main"),
+        let (radius, step, thorough) = (plan.radius, plan.step, plan.thorough);
+        let slot = gpu.depth.lock().unwrap().entry((radius, step, thorough)).or_default().clone();
+        let pipes = gpu.compiled(&slot, move |gpu| Pipes {
+            main: gpu.pipeline(&gpu.module(&code(gpu.half, radius, step, thorough)), "main"),
             sampler: gpu.device().create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
         })?;
         let _seat = gpu.seat();

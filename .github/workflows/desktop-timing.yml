@@ -1,0 +1,47 @@
+# How long each step takes on Apple silicon, to see whether a change makes it faster. Only
+# compare runs of the same day: GitHub's Macs share their graphics chip with others.
+name: Time the desktop app
+on:
+  workflow_dispatch:
+    inputs:
+      tunings:
+        description: ROUNDABOUT_TUNING of each build at Medium (none, full, guarded)
+        default: none none
+permissions:
+  contents: read
+jobs:
+  time:
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: -C target-cpu=apple-m1
+      ROUNDABOUT_DATA: ${{ github.workspace }}/timing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            desktop/target
+          key: timing-${{ hashFiles('desktop/Cargo.lock') }}
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-apple-darwin
+      - run: cargo build --release --bin roundabout-cli --target aarch64-apple-darwin
+      - name: Build the hound
+        run: |
+          cli=target/aarch64-apple-darwin/release/roundabout-cli
+          for t in ${{ inputs.tunings }}; do ROUNDABOUT_TUNING=$t $cli build ../public/examples/hound --quality medium --name "$t"; done
+          $cli build ../public/examples/hound --quality high --name high
+          grep -ihE "shader|graphics" "$ROUNDABOUT_DATA"/log*.txt || true
+      - name: Times
+        run: |
+          python3 - <<'E'
+          import glob, json, os
+          for f in sorted(glob.glob(os.environ['ROUNDABOUT_DATA'] + '/scans/*/scan.json')):
+              e = json.load(open(f)); f = e['facts']
+              print(e['name'], f['quality'], f['device'], round(f['seconds']), 's', f['triangles'], 'triangles', 'closed' if f['closed'] else 'open')
+              for k, t in f['spent']: print('   ', k, round(t, 1))
+          E
