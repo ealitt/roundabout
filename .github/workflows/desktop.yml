@@ -15,16 +15,20 @@ concurrency:
   cancel-in-progress: true
 env:
   FFMPEG: '8.1'
+  DXC: v1.8.2505.1
 jobs:
   app:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, name: mac-apple-silicon }
-          - { os: macos-15-intel, name: mac-intel }
-          - { os: windows-latest, name: windows }
-          - { os: ubuntu-22.04, name: linux }
+          # Builds one app for both kinds of Mac.
+          - { os: macos-15-intel, name: mac, pack: true }
+          - { os: windows-latest, name: windows, pack: true }
+          - { os: ubuntu-22.04, name: linux, pack: true }
+          # Only tests. GitHub often has no such Mac free, so nothing waits for it.
+          - { os: macos-15, name: apple-silicon-test, pack: false }
+    continue-on-error: ${{ !matrix.pack }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -65,28 +69,31 @@ jobs:
         id: ffmpeg
         with:
           path: desktop/ffmpeg-mac
-          key: ffmpeg-${{ matrix.name }}-${{ env.FFMPEG }}-1
+          key: ffmpeg-mac-${{ env.FFMPEG }}-both-1
       - if: runner.os == 'macOS' && steps.ffmpeg.outputs.cache-hit != 'true'
         run: |
           curl -fsSL "https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz" -o ffmpeg.tar.xz
           mkdir -p ffmpeg-src ffmpeg-mac && tar xf ffmpeg.tar.xz -C ffmpeg-src --strip-components 1
-          cd ffmpeg-src
           command -v nasm >/dev/null || brew install nasm
-          ./configure --disable-everything --disable-doc --disable-network --disable-autodetect --disable-ffplay --disable-ffprobe \
-            --enable-videotoolbox --enable-zlib --extra-cflags=-mmacosx-version-min=13.0 --extra-ldflags=-mmacosx-version-min=13.0 \
-            --enable-protocol=file,pipe --enable-demuxer=mov,matroska,avi,mpegts,mpegps,image2,image2pipe,h264,hevc \
-            --enable-decoder=h264,hevc,vp8,vp9,av1,mpeg4,mpeg2video,mjpeg,prores,png,bmp,rawvideo \
-            --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox,vp9_videotoolbox,av1_videotoolbox,prores_videotoolbox \
-            --enable-parser=h264,hevc,vp8,vp9,av1,mpeg4video,mpegvideo,mjpeg --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,vp9_superframe_split,av1_frame_merge \
-            --enable-encoder=mjpeg,bmp,rawvideo --enable-muxer=image2,image2pipe,rawvideo,null \
-            --enable-filter=fps,scale,select,format,hwdownload,transpose,hflip,vflip,rotate,null,xstack,crop,copy,setpts
-          make -j3
-          cp ffmpeg COPYING.LGPLv2.1 ../ffmpeg-mac/
+          for arch in arm64 x86_64; do
+            mkdir -p ffmpeg-$arch && cd ffmpeg-$arch
+            ../ffmpeg-src/configure --enable-cross-compile --target-os=darwin --arch=$arch --cc="clang -arch $arch" --disable-everything --disable-doc --disable-network --disable-autodetect --disable-ffplay --disable-ffprobe \
+              --enable-videotoolbox --enable-zlib --extra-cflags=-mmacosx-version-min=13.0 --extra-ldflags=-mmacosx-version-min=13.0 \
+              --enable-protocol=file,pipe --enable-demuxer=mov,matroska,avi,mpegts,mpegps,image2,image2pipe,h264,hevc \
+              --enable-decoder=h264,hevc,vp8,vp9,av1,mpeg4,mpeg2video,mjpeg,prores,png,bmp,rawvideo \
+              --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox,vp9_videotoolbox,av1_videotoolbox,prores_videotoolbox \
+              --enable-parser=h264,hevc,vp8,vp9,av1,mpeg4video,mpegvideo,mjpeg --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,vp9_superframe_split,av1_frame_merge \
+              --enable-encoder=mjpeg,bmp,rawvideo --enable-muxer=image2,image2pipe,rawvideo,null \
+              --enable-filter=fps,scale,select,format,hwdownload,transpose,hflip,vflip,rotate,null,xstack,crop,copy,setpts
+            make -j4 ffmpeg && cd ..
+          done
+          lipo -create ffmpeg-arm64/ffmpeg ffmpeg-x86_64/ffmpeg -output ffmpeg-mac/ffmpeg
+          cp ffmpeg-src/COPYING.LGPLv2.1 ffmpeg-mac/
       - if: runner.os == 'macOS' && steps.ffmpeg.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: desktop/ffmpeg-mac
-          key: ffmpeg-${{ matrix.name }}-${{ env.FFMPEG }}-1
+          key: ffmpeg-mac-${{ env.FFMPEG }}-both-1
       - if: runner.os == 'macOS'
         run: cp ffmpeg-mac/ffmpeg out/ && cp ffmpeg-mac/COPYING.LGPLv2.1 out/licenses/FFmpeg-LGPL.txt
       - name: FFmpeg for Windows and Linux
@@ -101,6 +108,14 @@ jobs:
           cp ff/ffmpeg-*/bin/ffmpeg* out/ && rm -f out/ffmpeg-*  && cp ff/ffmpeg-*/LICENSE.txt out/licenses/FFmpeg-LGPL.txt
       - run: echo "FFmpeg $FFMPEG, unchanged. Source - https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz. It runs as a program of its own, and you can put another build in its place." > out/licenses/FFmpeg-source.txt
 
+      # Windows' own shader compiler never finishes some of the graphics card programs.
+      - name: Shader compiler for Windows
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$DXC" --repo microsoft/DirectXShaderCompiler --pattern 'dxc_*.zip' --dir dxc
+          cd dxc && python -m zipfile -e dxc_*.zip . && cp bin/x64/dxcompiler.dll ../out/ && cat LICENSE* > ../out/licenses/DirectXShaderCompiler.txt
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -qy libxkbcommon-dev libwayland-dev mesa-vulkan-drivers
@@ -112,6 +127,7 @@ jobs:
           here = lambda p: os.path.abspath(next(f for f in sorted(glob.glob(p)) if not f.endswith('shared.dll')))
           print('ROUNDABOUT_ONNX=' + here('out/*onnxruntime*'))
           print('ROUNDABOUT_FFMPEG=' + here('out/ffmpeg*'))
+          if glob.glob('out/dxcompiler.dll'): print('ROUNDABOUT_DXC=' + here('out/dxcompiler.dll'))
           E
       - name: Compile the tests
         run: cargo test --profile quick --workspace --no-run
@@ -125,9 +141,20 @@ jobs:
           ROUNDABOUT_TEST_PHOTOS: ${{ github.workspace }}/public/examples/hound
           ROUNDABOUT_TEST_VIDEO: ${{ github.workspace }}/public/examples/drone/drone.mp4
         run: cargo test --profile quick -p roundabout -- --nocapture
-      - run: cargo build --release --bins
+      - name: Build
+        if: matrix.pack
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+            export MACOSX_DEPLOYMENT_TARGET=13.0
+            cargo build --release --bins --target aarch64-apple-darwin --target x86_64-apple-darwin
+            mkdir -p target/release
+            for b in roundabout roundabout-cli; do lipo -create target/{aarch64,x86_64}-apple-darwin/release/$b -output target/release/$b; done
+          else
+            cargo build --release --bins
+          fi
       - name: What this computer has
-        run: cargo run --release --bin roundabout-cli -- cards
+        run: cargo run --profile quick --bin roundabout-cli -- cards
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -146,7 +173,7 @@ jobs:
           key: cargo-${{ matrix.name }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
 
       - name: Pack for Mac
-        if: runner.os == 'macOS'
+        if: matrix.name == 'mac'
         run: |
           v=$(python -c 'import re; print(re.search(r"version = \"(.+?)\"", open("Cargo.toml").read()).group(1))')
           app=Roundabout.app/Contents; mkdir -p $app/MacOS $app/Resources
@@ -158,7 +185,7 @@ jobs:
           iconutil -c icns Roundabout.iconset -o $app/Resources/Roundabout.icns
           # Signed only for this computer: without an Apple developer account, macOS asks before the first start.
           codesign --force --deep --sign - Roundabout.app
-          mkdir pack && ditto -c -k --keepParent Roundabout.app pack/Roundabout-${{ matrix.name }}.zip
+          mkdir pack && ditto -c -k --keepParent Roundabout.app pack/Roundabout-mac.zip
       - name: Pack for Windows
         if: runner.os == 'Windows'
         run: |
@@ -169,12 +196,14 @@ jobs:
         run: |
           mkdir -p pack roundabout && cp target/release/roundabout target/release/roundabout-cli packaging/roundabout.desktop roundabout/ && cp packaging/icon.png roundabout/roundabout.png && cp -r out/* roundabout/
           tar czf pack/Roundabout-linux.tar.gz roundabout
-      - name: The packed app starts and builds
+      - name: The packed app starts, and finds its parts
+        if: matrix.pack
         run: |
           case "$RUNNER_OS" in macOS) d=Roundabout.app/Contents/MacOS;; Windows) d=Roundabout;; *) d=roundabout;; esac
           $d/roundabout-cli models
           $d/roundabout-cli cards
       - uses: actions/upload-artifact@v4
+        if: matrix.pack
         with:
           name: Roundabout-${{ matrix.name }}
           path: desktop/pack/*

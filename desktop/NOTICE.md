@@ -17,6 +17,7 @@ LichtFeld Studio, which are under the GPL. The code is this project's own; none 
 - **SAM 2.1 (tiny)** by Meta, Apache License 2.0, in the ONNX files of the osam project (MIT).
   Its numbers are stored as 16 bit; nothing else is changed.
 - **ONNX Runtime** by Microsoft, MIT. The Windows version uses DirectML, under Microsoft's own terms.
+- **DirectX Shader Compiler** (Windows only) by Microsoft, University of Illinois/NCSA license.
 - **FFmpeg**, LGPL 2.1 or later (LGPL 3 in the Windows and Linux builds, by BtbN). It is an unchanged program of its
   own, which you can replace. Its source is at ffmpeg.org; the version is in `licenses`.
 

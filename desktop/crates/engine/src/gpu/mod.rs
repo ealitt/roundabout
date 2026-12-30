@@ -43,6 +43,12 @@ pub struct Card {
     pub software: bool,
 }
 
+fn dxc() -> Option<std::path::PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    std::env::var_os("ROUNDABOUT_DXC").map(std::path::PathBuf::from).into_iter().chain(crate::models::beside().into_iter().map(|d| d.join("dxcompiler.dll"))).find(|p| p.is_file())
+}
 fn describe(i: &wgpu::AdapterInfo) -> Card {
     use wgpu::DeviceType::*;
     let kind = match i.device_type {
@@ -60,6 +66,13 @@ fn instance() -> &'static wgpu::Instance {
     I.get_or_init(|| {
         let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
         d.backends = wgpu::Backends::PRIMARY;
+        // The compiler that Windows itself brings takes forever over our longer programs, so
+        // Microsoft's newer one comes with the app. Without it, only Vulkan is used.
+        if let Some(p) = dxc() {
+            d.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::DynamicDxc { dxc_path: p.to_string_lossy().into_owned() };
+        } else {
+            d.backends -= wgpu::Backends::DX12;
+        }
         d.flags = wgpu::InstanceFlags::empty();
         wgpu::Instance::new(d)
     })

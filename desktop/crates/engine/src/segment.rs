@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{mpsc, OnceLock};
+use std::time::Instant;
 
 /// How the person says what the object is.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -44,28 +45,87 @@ fn runtime() -> Result<&'static ort::environment::Environment> {
     .as_ref()
     .map_err(|e| anyhow!("{e}"))
 }
-fn open(path: &std::path::Path, card: bool, job: &Job) -> Result<Session> {
-    let env = runtime()?;
-    let start = |card: bool| -> Result<Session> {
-        let mut b = Session::builder(env).map_err(|e| anyhow!("{e}"))?;
-        if card {
-            #[cfg(target_os = "macos")]
-            let own = [ort::ep::CoreML::default().build().error_on_failure()];
-            #[cfg(target_os = "windows")]
-            let own = [ort::ep::DirectML::default().build().error_on_failure()];
-            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-            let own = [ort::ep::CUDA::default().build().error_on_failure()];
-            b = b.with_execution_providers(own).map_err(|e| anyhow!("{e}"))?;
-        }
-        b.commit_from_file(path).map_err(|e| anyhow!("{e}"))
-    };
+fn session(path: &std::path::Path, card: bool) -> Result<Session> {
+    let mut b = Session::builder(runtime()?).map_err(|e| anyhow!("{e}"))?;
     if card {
-        match start(true) {
-            Ok(s) => return Ok(s),
-            Err(e) => job.log(format!("{} runs on the processor: {}", path.file_name().unwrap_or_default().to_string_lossy(), e.to_string().lines().next().unwrap_or(""))),
-        }
+        #[cfg(target_os = "macos")]
+        let own = {
+            // Core ML compiles a model before its first use. Kept, that happens once.
+            let kept = models::data_dir().join("coreml");
+            std::fs::create_dir_all(&kept)?;
+            [ort::ep::CoreML::default().with_model_format(ort::ep::coreml::ModelFormat::MLProgram).with_static_input_shapes(true).with_model_cache_dir(kept.to_string_lossy()).build().error_on_failure()]
+        };
+        #[cfg(target_os = "windows")]
+        let own = [ort::ep::DirectML::default().build().error_on_failure()];
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let own = [ort::ep::CUDA::default().build().error_on_failure()];
+        b = b.with_execution_providers(own).map_err(|e| anyhow!("{e}"))?;
     }
-    start(false)
+    b.commit_from_file(path).map_err(|e| anyhow!("{e}"))
+}
+fn open(path: &std::path::Path) -> Result<Session> {
+    session(path, false)
+}
+
+/// The large part of a model. It starts on the processor at once. Meanwhile the graphics
+/// card gets it ready, which can take a minute, and takes over if it turns out faster.
+struct Reader {
+    now: Session,
+    coming: Option<mpsc::Receiver<Result<Session>>>,
+    /// The processor's one, while the card is on trial.
+    before: Option<Session>,
+    trials: u32,
+    /// The processor's best time.
+    slow: f64,
+    on_card: bool,
+}
+impl Reader {
+    fn open(path: &std::path::Path, card: bool) -> Result<Reader> {
+        let now = open(path)?;
+        let coming = card.then(|| {
+            let (tell, coming) = mpsc::channel();
+            let path = path.to_path_buf();
+            std::thread::spawn(move || {
+                let _ = tell.send(session(&path, true));
+            });
+            coming
+        });
+        Ok(Reader { now, coming, before: None, trials: 0, slow: f64::MAX, on_card: false })
+    }
+    fn read(&mut self, x: &DynValue) -> Result<HashMap<String, DynValue>> {
+        if self.slow < f64::MAX {
+            match self.coming.as_ref().map(|c| c.try_recv()) {
+                Some(Ok(Ok(s))) => {
+                    self.before = Some(std::mem::replace(&mut self.now, s));
+                    self.on_card = true;
+                    self.coming = None;
+                }
+                Some(Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected)) => self.coming = None,
+                _ => {}
+            }
+        }
+        let name = self.now.inputs()[0].name().to_string();
+        let begun = Instant::now();
+        let out = run(&mut self.now, vec![(Cow::from(name.as_str()), x.view().into())]);
+        let took = begun.elapsed().as_secs_f64();
+        if !self.on_card {
+            self.slow = self.slow.min(took);
+            return out;
+        }
+        if self.before.is_some() {
+            self.trials += 1;
+            // The first one warms up; the second one counts.
+            if out.is_err() || (self.trials == 2 && took > self.slow) {
+                self.now = self.before.take().unwrap();
+                self.on_card = false;
+                return if out.is_err() { self.read(x) } else { out };
+            }
+            if self.trials == 2 {
+                self.before = None;
+            }
+        }
+        out
+    }
 }
 type Named<'a> = Vec<(Cow<'a, str>, ort::session::SessionInputValue<'a>)>;
 fn floats(shape: Vec<i64>, v: Vec<f32>) -> Result<DynValue> {
@@ -168,26 +228,23 @@ fn best(list: Vec<Answer>, worth: impl Fn(&Answer) -> f32) -> Answer {
 }
 
 pub struct Sam2 {
-    image: Session,
+    image: Reader,
     mask: Session,
     /// The photo it has read last.
     read: Option<(String, HashMap<String, DynValue>)>,
-    fast: bool,
 }
 impl Sam2 {
     pub fn open(card: bool, job: &Job) -> Result<Sam2> {
         let files = models::fetch(&models::SAM2, job)?;
-        let image = open(&files[0], card, job)?;
         // The outlines are quick on the processor; only reading the photo gains from a card.
-        Ok(Sam2 { image, mask: open(&files[1], false, job)?, read: None, fast: card })
+        Ok(Sam2 { image: Reader::open(&files[0], card)?, mask: open(&files[1])?, read: None })
     }
     fn look(&mut self, key: &str, img: &dyn Fn() -> Result<RgbImage>) -> Result<()> {
         if self.read.as_ref().is_some_and(|r| r.0 == key) {
             return Ok(());
         }
         let x = floats(vec![1, 3, 1024, 1024], planes(&img()?, 1024, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]))?;
-        let name = self.image.inputs()[0].name().to_string();
-        let out = run(&mut self.image, vec![(name.into(), x.into())])?;
+        let out = self.image.read(&x)?;
         self.read = Some((key.into(), out));
         Ok(())
     }
@@ -329,7 +386,7 @@ fn visible(b: u8) -> char {
 }
 
 pub struct Sam3 {
-    vision: Session,
+    vision: Reader,
     decoder: Session,
     features: DynValue,
     counts: Vec<i64>,
@@ -341,27 +398,26 @@ impl Sam3 {
             return Err(trouble("sam3-terms", ""));
         }
         let f = models::fetch(&models::SAM3, job)?;
-        Self::from_files(&f[0], &f[1], &f[2], &f[3], words, card, job)
+        Self::from_files(&f[0], &f[1], &f[2], &f[3], words, card)
     }
-    pub fn from_files(vision: &std::path::Path, text: &std::path::Path, decoder: &std::path::Path, tokens: &std::path::Path, words: &str, card: bool, job: &Job) -> Result<Sam3> {
+    pub fn from_files(vision: &std::path::Path, text: &std::path::Path, decoder: &std::path::Path, tokens: &std::path::Path, words: &str, card: bool) -> Result<Sam3> {
         let (ids, counts) = Tokens::read(&std::fs::read_to_string(tokens)?)?.encode(words);
         // The words are read once, and then that part can go: it is large.
-        let mut t = open(text, false, job)?;
+        let mut t = open(text)?;
         let out = run(&mut t, vec![("input_ids".into(), whole(vec![1, 32], ids)?.into()), ("attention_mask".into(), whole(vec![1, 32], counts.clone())?.into())])?;
         let features = out.into_iter().find(|(k, _)| k == "text_features").context("no text features")?.1;
-        let vision = open(vision, card, job)?;
-        let side = match vision.inputs()[0].dtype() {
+        let vision = Reader::open(vision, card)?;
+        let side = match vision.now.inputs()[0].dtype() {
             ValueType::Tensor { shape, .. } => shape.last().copied().filter(|v| *v > 0).unwrap_or(1008) as u32,
             _ => 1008,
         };
-        Ok(Sam3 { vision, decoder: open(decoder, false, job)?, features, counts, side })
+        Ok(Sam3 { vision, decoder: open(decoder)?, features, counts, side })
     }
     /// Everything in the photo that the words fit, surest first.
     pub fn find(&mut self, img: &RgbImage) -> Result<Vec<Found>> {
         let s = self.side as i64;
         let x = floats(vec![1, 3, s, s], planes(img, self.side, [0.5; 3], [0.5; 3]))?;
-        let name = self.vision.inputs()[0].name().to_string();
-        let seen = run(&mut self.vision, vec![(name.into(), x.into())])?;
+        let seen = self.vision.read(&x)?;
         let mut give: Named = vec![];
         let wants: Vec<(String, bool)> = self.decoder.inputs().iter().map(|i| (i.name().to_string(), format!("{:?}", i.dtype()).contains("Bool"))).collect();
         for (n, truth) in &wants {
@@ -572,7 +628,7 @@ pub fn cut_out(scene: &Scene, hint: &Hint, card: bool, job: &Job) -> Result<Outl
             list = scene.prompts(&masks, false);
         }
     }
-    job.log(format!("{} outlines, {}", masks.len(), if sam.fast { "on the graphics card" } else { "on the processor" }));
+    job.log(format!("{} outlines, {}", masks.len(), if sam.image.on_card { "on the graphics card" } else { "on the processor" }));
     Ok(masks)
 }
 
@@ -672,12 +728,39 @@ mod tests {
     }
 
     #[test]
+    fn a_ready_card_takes_over_and_a_broken_one_does_not() {
+        if library().is_none() {
+            println!("skipped: set ROUNDABOUT_ONNX to the ONNX Runtime library");
+            return;
+        }
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/sam3/vision_encoder_int8.onnx");
+        let mut r = Reader::open(&file, false).unwrap();
+        let ValueType::Tensor { shape, .. } = r.now.inputs()[0].dtype().clone() else { panic!() };
+        let shape: Vec<i64> = shape.iter().map(|v| (*v).max(1)).collect();
+        let x = floats(shape.clone(), vec![0.25; shape.iter().product::<i64>() as usize]).unwrap();
+        let first = r.read(&x).unwrap();
+        let (tell, coming) = mpsc::channel();
+        r.coming = Some(coming);
+        r.read(&x).unwrap();
+        assert!(!r.on_card);
+        tell.send(session(&file, false)).unwrap();
+        r.slow = 1e3; // so that the stand-in for a card wins
+        for _ in 0..3 {
+            assert_eq!(r.read(&x).unwrap().len(), first.len());
+        }
+        assert!(r.on_card && r.before.is_none());
+        let mut r = Reader::open(&file, true).unwrap();
+        for _ in 0..3 {
+            r.read(&x).unwrap();
+        }
+    }
+    #[test]
     fn a_word_finds_the_red_thing() {
         if !ready() {
             return;
         }
         let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/sam3");
-        let open = |words: &str| Sam3::from_files(&d.join("vision_encoder_int8.onnx"), &d.join("text_encoder_int8.onnx"), &d.join("decoder_int8.onnx"), &d.join("tokenizer.json"), words, false, &Job::quiet()).unwrap();
+        let open = |words: &str| Sam3::from_files(&d.join("vision_encoder_int8.onnx"), &d.join("text_encoder_int8.onnx"), &d.join("decoder_int8.onnx"), &d.join("tokenizer.json"), words, false).unwrap();
         let img = RgbImage::from_fn(600, 400, |x, y| image::Rgb(if (150..300).contains(&x) && (100..300).contains(&y) { [220, 30, 30] } else { [90, 90, 90] }));
         let f = open("red mug").find(&img).unwrap();
         assert_eq!(f.len(), 1);
