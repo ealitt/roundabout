@@ -44,7 +44,7 @@ pub struct Clean {
 }
 impl Default for Clean {
     fn default() -> Self {
-        Clean { pieces: 0.05, spikes: true, holes: true, smooth: 2, faces: Faces::Fewer, count: 50_000 }
+        Clean { pieces: 0.05, spikes: true, holes: true, smooth: 2, faces: Faces::Fewer, count: 10_000 }
     }
 }
 pub struct Preset {
@@ -53,10 +53,10 @@ pub struct Preset {
     pub about: &'static str,
     pub how: Clean,
 }
-const TIDY: Clean = Clean { pieces: 0.05, spikes: true, holes: true, smooth: 2, faces: Faces::Fewer, count: 50_000 };
+const TIDY: Clean = Clean { pieces: 0.05, spikes: true, holes: true, smooth: 2, faces: Faces::Fewer, count: 10_000 };
 pub const PRESETS: &[Preset] = &[
     Preset { id: "tidy", label: "Tidy up", about: "Loose bits, spikes, holes and noise go. The same shape with far fewer triangles.", how: TIDY },
-    Preset { id: "light", label: "Make it light", about: "For web pages, AR and games: 50,000 triangles. Fine detail stays in its picture.", how: Clean { smooth: 1, faces: Faces::Triangles, ..TIDY } },
+    Preset { id: "light", label: "Make it light", about: "For web pages, AR and games: 10,000 triangles. Fine detail stays in its picture.", how: Clean { smooth: 1, faces: Faces::Triangles, ..TIDY } },
     Preset { id: "quads", label: "Even squares", about: "Four-sided faces, for sculpting and editing in Blender. Save it as OBJ.", how: Clean { faces: Faces::Quads, count: 20_000, ..TIDY } },
 ];
 /// The least and most faces that can be asked for.
@@ -306,9 +306,12 @@ fn smooth(m: &mut Mesh, strength: u32, job: &Job) -> Result<()> {
 
 /// Fewer triangles: about `count`, or as few as keep within `off` of the shape.
 fn simplify(m: &Mesh, count: usize, off: f32) -> Result<Mesh> {
+    simplify_by(m, count, off, meshopt::SimplifyOptions::None)
+}
+fn simplify_by(m: &Mesh, count: usize, off: f32, how: meshopt::SimplifyOptions) -> Result<Mesh> {
     let idx: Vec<u32> = m.tri.iter().flatten().copied().collect();
     let adapter = meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&m.pos), 12, 0)?;
-    let less = meshopt::simplify(&idx, &adapter, count * 3, off, meshopt::SimplifyOptions::None, None);
+    let less = meshopt::simplify(&idx, &adapter, count * 3, off, how, None);
     Ok(compact(m, less.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect()))
 }
 
@@ -334,6 +337,68 @@ fn squares(m: &Mesh, count: usize) -> Result<Mesh> {
         tri.push([f[0], f[2], f[3]]);
     }
     Ok(Mesh { pos: made.vertices.iter().map(|v| [v.x as f32 * long + lo[0], v.y as f32 * long + lo[1], v.z as f32 * long + lo[2]]).collect(), col: vec![], tri })
+}
+
+/// Four-sided faces that never leave a gap, though less even: triangles joined in twos where
+/// that gives a good shape, and every face then cut from its middle to the middles of its sides.
+fn paired(m: &Mesh, count: usize) -> Result<Mesh> {
+    // Most faces come out of a pair, as four; the rest of a triangle, as three.
+    let base = if m.tri.len() * 2 > count { simplify_by(m, (count / 2).max(50), 1.0, meshopt::SimplifyOptions::Regularize)? } else { m.clone() };
+    let at = |i: u32| base.pos[i as usize];
+    let mut side: Map<(u32, u32), u32> = Map::default();
+    for (f, t) in base.tri.iter().enumerate() {
+        (0..3).for_each(|k| { side.insert((t[k], t[(k + 1) % 3]), f as u32); });
+    }
+    let dir: Vec<P> = base.tri.iter().map(|t| unit(cross(minus(at(t[1]), at(t[0])), minus(at(t[2]), at(t[0]))))).collect();
+    // How far the corners of a pair are from square, and how far it is from flat.
+    let mut pairs: Vec<(f32, u32, u32, [u32; 4])> = vec![];
+    for (f, t) in base.tri.iter().enumerate() {
+        for k in 0..3 {
+            let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+            let Some(&g) = side.get(&(b, a)) else { continue };
+            if f as u32 >= g {
+                continue;
+            }
+            let Some(&d) = base.tri[g as usize].iter().find(|i| **i != a && **i != b) else { continue };
+            let q = [a, d, b, c];
+            let bent = 1.0 - dot(dir[f], dir[g as usize]);
+            let worst = (0..4).map(|i| { let p = at(q[i]); dot(unit(minus(at(q[(i + 1) % 4]), p)), unit(minus(at(q[(i + 3) % 4]), p))).abs() }).fold(0f32, f32::max);
+            if d != c && bent < 0.5 && worst < 0.9 {
+                pairs.push((worst + bent * 2.0, f as u32, g, q));
+            }
+        }
+    }
+    pairs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut used = vec![false; base.tri.len()];
+    let mut faces: Vec<Vec<u32>> = vec![];
+    for (_, f, g, q) in pairs {
+        if !used[f as usize] && !used[g as usize] {
+            (used[f as usize], used[g as usize]) = (true, true);
+            faces.push(q.to_vec());
+        }
+    }
+    faces.extend(base.tri.iter().zip(&used).filter(|(_, u)| !**u).map(|(t, _)| t.to_vec()));
+    let mut out = Mesh { pos: base.pos.clone(), ..Default::default() };
+    let mut middle: Map<(u32, u32), u32> = Map::default();
+    for f in &faces {
+        let n = f.len();
+        let c = out.pos.len() as u32;
+        out.pos.push(std::array::from_fn(|k| f.iter().map(|i| at(*i)[k]).sum::<f32>() / n as f32));
+        let mid: Vec<u32> = (0..n)
+            .map(|i| {
+                let (a, b) = (f[i], f[(i + 1) % n]);
+                *middle.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                    out.pos.push(std::array::from_fn(|k| (at(a)[k] + at(b)[k]) / 2.0));
+                    out.pos.len() as u32 - 1
+                })
+            })
+            .collect();
+        for i in 0..n {
+            out.tri.push([f[i], mid[i], c]);
+            out.tri.push([f[i], c, mid[(i + n - 1) % n]]);
+        }
+    }
+    Ok(out)
 }
 
 // ── From one surface to another ─────────────────────────────────────────────────
@@ -635,15 +700,22 @@ pub fn clean(scan: &Scan, how: &Clean, job: &Job) -> Result<Cleaned> {
         Faces::Triangles if m.tri.len() <= how.count => None,
         Faces::Triangles => Some(simplify(&m, how.count, 1.0)?),
         Faces::Quads => {
-            // Now and then a layout leaves a gap. No two are quite alike, so the next one fits.
+            // Now and then a layout leaves a gap. No two are quite alike, so the next one may fit.
+            // Through very thin parts none does: there the surface's own triangles are paired.
             let whole = solid::inspect(&m).closed;
             let mut n = squares(&m, how.count)?;
-            for _ in 0..3 {
-                if !whole || solid::inspect(&n).closed {
+            let mut gaps = solid::inspect(&n).open_edges;
+            for _ in 0..2 {
+                if !whole || gaps == 0 || gaps > 40 {
                     break;
                 }
                 job.check()?;
                 n = squares(&m, how.count)?;
+                gaps = solid::inspect(&n).open_edges;
+            }
+            if whole && gaps > 0 {
+                job.log(format!("{gaps} edges of the even faces stay open, so triangles are paired instead"));
+                n = paired(&m, how.count)?;
             }
             Some(n)
         }
@@ -681,9 +753,8 @@ pub fn clean(scan: &Scan, how: &Clean, job: &Job) -> Result<Cleaned> {
     job.check()?;
     job.progress("clean", 0.95, "Measuring the difference");
     let old = Nearest::new(&given.pos, &given.tri);
-    let dir = normals(&solid);
     let some = (solid.pos.len() / 50_000).max(1);
-    let mut off: Vec<f32> = (0..solid.pos.len()).into_par_iter().step_by(some).filter_map(|i| old.find(solid.pos[i], dir[i], None)).map(|a| a.far / long).collect();
+    let mut off: Vec<f32> = (0..solid.pos.len()).into_par_iter().step_by(some).filter_map(|i| old.look(solid.pos[i], None, |_| true)).map(|a| a.far / long).collect();
     off.par_sort_unstable_by(f32::total_cmp);
     if !off.is_empty() {
         (done.moved, done.moved_most) = (off[off.len() / 2] as f64, off[off.len() - 1] as f64);
@@ -726,6 +797,20 @@ mod tests {
         r.iter().sum::<f32>() / r.len() as f32
     }
 
+    #[test]
+    fn paired_faces_leave_no_gap() {
+        // Flattened to a thin sheet, where even layouts break up.
+        let mut m = ball(50);
+        m.pos.iter_mut().for_each(|p| p[2] *= 0.004);
+        for count in [1000, 6000] {
+            let n = paired(&m, count).unwrap();
+            let c = solid::inspect(&n);
+            assert!(c.closed && c.volume > 0.0 && n.tri.len() % 2 == 0, "{c:?}");
+            assert!((n.tri.len() / 2).abs_diff(count) < count / 4, "{} for {count}", n.tri.len() / 2);
+            // Each two in a row share the line across one four-sided face.
+            assert!(n.tri.chunks(2).all(|t| t[0][0] == t[1][0] && t[0][2] == t[1][1]));
+        }
+    }
     #[test]
     fn a_rough_ball_comes_out_clean() {
         let s = rough();

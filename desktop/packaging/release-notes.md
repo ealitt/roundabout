@@ -12,10 +12,10 @@ The Mac apps need macOS 13. Scans from an earlier version stay where they are.
 
 ## New in 0.3
 
-- **More points.** Every picture's depth is measured a second time, now knowing what the other pictures found. On the example sets that gives 18 to 40% more points, and fewer stray ones on most of them. Measuring takes longer for it. **Second looks** in the advanced controls sets how often, and 0 goes back to one look.
+- **More points.** Every picture's depth is measured a second time, now knowing what the other pictures found. On the example sets that gives 18 to 40% more points, and fewer stray ones on most of them. It adds about 8 seconds at Medium on an Apple silicon Mac, and more without a graphics card. **Second looks** in the advanced controls sets how often, and 0 goes back to one look.
 - **Clean up** a finished model, with one button each:
   - **Tidy up** takes away loose bits, spikes and noise, closes holes, and leaves out triangles that the shape doesn't need.
-  - **Make it light** goes down to about 50,000 triangles, for web pages and games.
+  - **Make it light** goes down to about 10,000 triangles, for web pages and games.
   - **Even squares** builds the surface from four-sided faces, for Blender and other editors.
 - Color moves over, and OBJ and GLB keep the fine shape as a normal map. The model as built is kept, so **Undo the clean-up** brings it back.
 - **Show the faces** draws the edges of the triangles or squares on the model.

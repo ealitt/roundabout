@@ -41,8 +41,8 @@ Tell the person: pictures placed, closed or not, size, triangles, time.
 changes as `controls`. The source of truth is `crates/engine/src/quality.rs`.
 
 For more points, pass `controls: {"again": 2}`: each second look measures every picture once more, with
-what the others found as a guide. Every level has one, Extra has two. Each makes "Measuring depth"
-take clearly longer, so try it at `low` before `high`.
+what the others found as a guide. Every level has one, Extra has two. On a graphics card one adds
+about a fifth to "Measuring depth"; on the processor alone nearer half to the whole build.
 
 ## Cleaning up
 
@@ -51,7 +51,7 @@ take clearly longer, so try it at `low` before `high`.
 | `how` | What it does | Use it for |
 |---|---|---|
 | `tidy` | Drops loose pieces and spikes, closes holes, evens out noise, and leaves out triangles the shape doesn't need | Printing |
-| `light` | The same, with about 50,000 triangles | Web pages, games, AR |
+| `light` | The same, with about 10,000 triangles | Web pages, games, AR |
 | `quads` | The same, as about 20,000 even four-sided faces. Only OBJ and PLY keep them four-sided | Blender, sculpting, CAD |
 
 Single values go on top: `pieces` (percent of the largest), `spikes`, `holes`, `smooth` (0 to 10),

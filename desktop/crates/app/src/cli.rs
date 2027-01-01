@@ -34,7 +34,7 @@ roundabout-cli build FILES...     Build a model from photos, folders or videos
 roundabout-cli list               Finished scans
 roundabout-cli export ID FILE     Export one again
 roundabout-cli clean ID           Clean up a finished scan; its model as built is kept
-    --how tidy|light|quads        Tidy it (default), 50,000 triangles for web and games, or
+    --how tidy|light|quads        Tidy it (default), 10,000 triangles for web and games, or
                                   even four-sided faces for sculpting
     --pieces PERCENT --spikes true|false --holes true|false --smooth 0-10
     --faces keep|fewer|triangles|quads --count N

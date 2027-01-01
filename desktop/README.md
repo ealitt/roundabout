@@ -30,7 +30,7 @@ If cutting out the object doesn't work on Windows, install Microsoft's
 3. **Model**: set the size from one measurement, turn it upright, clean it up, export 3MF, STL, OBJ, GLB or PLY.
 
 **Clean up** has three buttons. **Tidy up** takes away loose bits, spikes and noise, and triangles that the shape
-doesn't need. **Make it light** goes down to about 50,000 triangles for web pages and games. **Even squares** builds
+doesn't need. **Make it light** goes down to about 10,000 triangles for web pages and games. **Even squares** builds
 the surface from four-sided faces, for Blender and other editors. Color moves over, fine shape is kept as a normal
 map in OBJ and GLB, and the model as built can always be brought back.
 
@@ -54,7 +54,7 @@ iPhone LiDAR files are read by the [web app](../README.md), not by this one yet.
 
 Every picture's depth is measured twice. The second look knows what the other pictures found: depth that they
 confirm counts for more, and flat planes between confirmed spots give plain areas something to start from. At
-Low that finds 18 to 40% more points on the example sets. **Second looks** in the advanced controls sets how often.
+Low that finds 18 to 40% more points on the example sets. At Medium it adds about 8 seconds on an Apple silicon Mac. **Second looks** in the advanced controls sets how often.
 
 Spirula Studio and LichtFeld Studio match every pixel with a trained network, RoMa, instead. Its full version
 rests on models under Meta's own license and wants a large graphics card. Its small open version was tried here
