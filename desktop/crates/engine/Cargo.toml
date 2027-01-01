@@ -30,6 +30,9 @@ sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 ureq = "3"
 wgpu = "30"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+delaunator = "1.1.0"
+meshopt = "0.7.0"
+quadrs = "1.0.0"
 
 [lints]
 workspace = true

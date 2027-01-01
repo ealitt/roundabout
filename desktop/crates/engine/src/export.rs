@@ -34,7 +34,7 @@ pub fn save(scan: &Scan, path: &Path) -> Result<Vec<PathBuf>> {
     let bytes = match kind.as_str() {
         "stl" => stl(&f.solid),
         "3mf" => three_mf(&f.solid, name)?,
-        "ply" => ply(&f.solid),
+        "ply" => ply(&f.solid, f.quads),
         "glb" => glb(&f, name)?,
         _ => {
             // Names inside an OBJ can't hold spaces.
@@ -47,6 +47,11 @@ pub fn save(scan: &Scan, path: &Path) -> Result<Vec<PathBuf>> {
                 let p = path.with_file_name(format!("{safe}.jpg"));
                 write(&p, &jpeg(&w.picture)?)?;
                 also.push(p);
+                if let Some(b) = &w.bumps {
+                    let p = path.with_file_name(format!("{safe}-normal.png"));
+                    write(&p, &png(b)?)?;
+                    also.push(p);
+                }
             }
             text.into_bytes()
         }
@@ -67,6 +72,12 @@ pub fn jpeg(img: &image::RgbImage) -> Result<Vec<u8>> {
     let mut out = vec![];
     JpegEncoder::new_with_quality(&mut out, 92).encode_image(img)?;
     Ok(out)
+}
+
+pub fn png(img: &image::RgbImage) -> Result<Vec<u8>> {
+    let mut out = std::io::Cursor::new(vec![]);
+    img.write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
 }
 
 /// STL has no units; slicers read the numbers as millimeters.
@@ -114,17 +125,29 @@ fn escape(s: &str) -> String {
     s.chars().map(|c| if "<>&\"'".contains(c) || c.is_control() { format!("&#{};", if c.is_control() { 32 } else { c as u32 }) } else { c.to_string() }).collect()
 }
 
-fn ply(m: &Mesh) -> Vec<u8> {
-    let mut o = format!("ply\nformat binary_little_endian 1.0\ncomment Roundabout\nelement vertex {}\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nelement face {}\nproperty list uchar int vertex_indices\nend_header\n", m.pos.len(), m.tri.len()).into_bytes();
+fn ply(m: &Mesh, quads: bool) -> Vec<u8> {
+    let mut o = format!("ply\nformat binary_little_endian 1.0\ncomment Roundabout\nelement vertex {}\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nelement face {}\nproperty list uchar int vertex_indices\nend_header\n", m.pos.len(), if quads { m.tri.len() / 2 } else { m.tri.len() }).into_bytes();
     for (p, c) in m.pos.iter().zip(&m.col) {
         p.iter().for_each(|v| o.extend(v.to_le_bytes()));
         o.extend(c);
+    }
+    if quads {
+        for t in squares(&m.tri) {
+            o.push(4);
+            t.iter().for_each(|i| o.extend(i.to_le_bytes()));
+        }
+        return o;
     }
     for t in &m.tri {
         o.push(3);
         t.iter().for_each(|i| o.extend(i.to_le_bytes()));
     }
     o
+}
+
+/// Four-sided faces from the pairs of triangles they were kept as.
+fn squares(tri: &[[u32; 3]]) -> impl Iterator<Item = [u32; 4]> + '_ {
+    tri.chunks_exact(2).map(|t| [t[0][0], t[0][1], t[0][2], t[1][2]])
 }
 
 fn obj(f: &Finished, name: &str) -> (String, String) {
@@ -151,10 +174,20 @@ fn obj(f: &Finished, name: &str) -> (String, String) {
             let _ = writeln!(t, "vt {:.6} {:.6}", u[0], 1.0 - u[1]);
         }
         t += "usemtl photo\n";
-        for i in &w.tri {
-            let _ = writeln!(t, "f {0}/{0} {1}/{1} {2}/{2}", i[0] + 1, i[1] + 1, i[2] + 1);
+        if f.quads {
+            for i in squares(&w.tri) {
+                let _ = writeln!(t, "f {0}/{0} {1}/{1} {2}/{2} {3}/{3}", i[0] + 1, i[1] + 1, i[2] + 1, i[3] + 1);
+            }
+        } else {
+            for i in &w.tri {
+                let _ = writeln!(t, "f {0}/{0} {1}/{1} {2}/{2}", i[0] + 1, i[1] + 1, i[2] + 1);
+            }
         }
         let _ = write!(mtl, "newmtl photo\nKd 1 1 1\nmap_Kd {name}.jpg\n");
+        if w.bumps.is_some() {
+            // The newer name for it, which Blender and others read.
+            let _ = write!(mtl, "norm {name}-normal.png\n");
+        }
         if !f.caps.tri.is_empty() {
             colored(&mut t, &f.caps);
             faces(&mut t, &f.caps, w.pos.len());
@@ -186,7 +219,7 @@ fn glb(f: &Finished, name: &str) -> Result<Vec<u8>> {
     let raw = |v: &mut dyn Iterator<Item = f32>| v.flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
     let k = if f.millimeters { 0.001 } else { 1.0 };
     let up = |p: &[f32; 3], k: f32| [p[0] * k, p[2] * k, -p[1] * k];
-    let mut surface = |m: &Mesh, uv: Option<&[[f32; 2]]>, look: usize| {
+    let mut surface = |m: &Mesh, uv: Option<&[[f32; 2]]>, along: Option<(Vec<[f32; 3]>, Vec<[f32; 4]>)>, look: usize| {
         let pos: Vec<[f32; 3]> = m.pos.iter().map(|p| up(p, k)).collect();
         let (lo, hi) = crate::solid::bounds(&pos);
         let mut at = json!({});
@@ -199,8 +232,13 @@ fn glb(f: &Finished, name: &str) -> Result<Vec<u8>> {
             access.len() - 1
         };
         at["POSITION"] = json!(add(put(raw(&mut pos.iter().flatten().copied()), Some(34962)), 5126, pos.len(), "VEC3", json!({"min": lo, "max": hi})));
-        let n: Vec<[f32; 3]> = normals(m).iter().map(|p| up(p, 1.0)).collect();
+        let (own, run) = along.map_or_else(|| (normals(m), None), |(n, t)| (n, Some(t)));
+        let n: Vec<[f32; 3]> = own.iter().map(|p| up(p, 1.0)).collect();
         at["NORMAL"] = json!(add(put(raw(&mut n.iter().flatten().copied()), Some(34962)), 5126, n.len(), "VEC3", json!({})));
+        if let Some(run) = run {
+            let t: Vec<f32> = run.iter().flat_map(|t| { let v = up(&[t[0], t[1], t[2]], 1.0); [v[0], v[1], v[2], t[3]] }).collect();
+            at["TANGENT"] = json!(add(put(raw(&mut t.iter().copied()), Some(34962)), 5126, run.len(), "VEC4", json!({})));
+        }
         if let Some(uv) = uv {
             at["TEXCOORD_0"] = json!(add(put(raw(&mut uv.iter().flatten().copied()), Some(34962)), 5126, uv.len(), "VEC2", json!({})));
         } else {
@@ -215,18 +253,27 @@ fn glb(f: &Finished, name: &str) -> Result<Vec<u8>> {
     let plain = json!({"pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 1}});
     let mut head = json!({"asset": {"version": "2.0", "generator": "Roundabout"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, "name": name}]});
     if let Some(w) = &f.wrapped {
-        surface(&Mesh { pos: w.pos.clone(), col: vec![], tri: w.tri.clone() }, Some(&w.uv), 0);
-        looks.push(json!({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0, "roughnessFactor": 1}}));
+        surface(&Mesh { pos: w.pos.clone(), col: vec![], tri: w.tri.clone() }, Some(&w.uv), w.bumps.is_some().then(|| crate::paint::frames(w)), 0);
+        let mut look = json!({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0, "roughnessFactor": 1}});
+        if w.bumps.is_some() {
+            look["normalTexture"] = json!({"index": 1});
+        }
+        looks.push(look);
         if !f.caps.tri.is_empty() {
-            surface(&f.caps, None, 1);
+            surface(&f.caps, None, None, 1);
             looks.push(plain);
         }
         let v = put(jpeg(&w.picture)?, None);
         head["images"] = json!([{"bufferView": v, "mimeType": "image/jpeg"}]);
         head["samplers"] = json!([{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}]);
         head["textures"] = json!([{"source": 0, "sampler": 0}]);
+        if let Some(b) = &w.bumps {
+            let v = put(png(b)?, None);
+            head["images"].as_array_mut().unwrap().push(json!({"bufferView": v, "mimeType": "image/png"}));
+            head["textures"].as_array_mut().unwrap().push(json!({"source": 1, "sampler": 0}));
+        }
     } else {
-        surface(&f.solid, None, 0);
+        surface(&f.solid, None, None, 0);
         looks.push(plain);
     }
     while bin.len() % 4 != 0 {
@@ -255,6 +302,33 @@ fn glb(f: &Finished, name: &str) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cleaned_model_takes_its_shape_along() {
+        use crate::clean::{clean, Clean, Faces};
+        let mut s = crate::model::tests::scan();
+        let job = crate::job::Job::new(|_| ());
+        let dir = std::env::temp_dir().join(format!("roundabout-export-clean-{}", std::process::id()));
+        s.cleaned = Some(clean(&s, &Clean { faces: Faces::Quads, count: 1200, ..Default::default() }, &job).unwrap());
+        let n = s.shape().0.tri.len() / 2;
+        assert_eq!(save(&s, &dir.join("a.obj")).unwrap().len(), 4);
+        let t = std::fs::read_to_string(dir.join("a.obj")).unwrap();
+        assert!(t.lines().filter(|l| l.starts_with("f ")).count() == n && t.lines().filter(|l| l.starts_with("f ")).all(|l| l.split(' ').count() == 5));
+        save(&s, &dir.join("a.ply")).unwrap();
+        assert!(String::from_utf8_lossy(&std::fs::read(dir.join("a.ply")).unwrap()[..400]).contains(&format!("element face {n}")));
+        save(&s, &dir.join("a.glb")).unwrap();
+        let g = std::fs::read(dir.join("a.glb")).unwrap();
+        let k = u32::from_le_bytes(g[12..16].try_into().unwrap()) as usize;
+        let head: serde_json::Value = serde_json::from_slice(&g[20..20 + k]).unwrap();
+        assert!(head["materials"][0]["normalTexture"]["index"] == 1 && head["images"].as_array().unwrap().len() == 2);
+        assert_eq!(head["accessors"][head["meshes"][0]["primitives"][0]["attributes"]["TANGENT"].as_u64().unwrap() as usize]["type"], "VEC4");
+        // Cut, it is no longer all four-sided.
+        let (lo, mut hi) = s.turned();
+        hi[2] = (lo[2] + hi[2]) / 2.0;
+        s.edits.crop = Some((lo, hi));
+        assert!(s.finished(true).check.closed && !s.finished(true).quads);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn every_kind_of_file_is_written() {

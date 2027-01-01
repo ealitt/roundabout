@@ -139,6 +139,34 @@ fn the_way_from_photos_to_a_model() {
     h.run_steps(4);
     assert!((h.state().open.as_ref().unwrap().size[2] - 120.0).abs() < 0.1);
     shot(&mut h, "7-model-advanced");
+    h.get_by_label("Show color").click();
+    h.run_steps(2);
+
+    // Cleaned up, looked at, and taken back.
+    let built = h.state().open.as_ref().unwrap().scan.solid.tri.len();
+    h.get_by_label("Basic").click();
+    h.run_steps(2);
+    h.get_by_label("Even squares").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_label("Even squares").click();
+    h.run_steps(2);
+    until(&mut h, 300, "a clean model", |a| a.open.as_ref().unwrap().cleaning.is_none());
+    assert!(h.state().trouble.is_none(), "{:?}", h.state().trouble);
+    {
+        let o = h.state().open.as_ref().unwrap();
+        let d = o.entry.cleaned.as_ref().expect("cleaned");
+        assert!(d.quads && o.scan.shape().0.tri.len() == d.after && o.scan.solid.tri.len() == built);
+        assert!((o.size[2] - 120.0).abs() < 1.0, "the size stays: {:?}", o.size);
+    }
+    h.get_by_label("Show the faces").click();
+    h.run_steps(4);
+    shot(&mut h, "7b-model-clean");
+    h.get_by_label("Undo the clean-up").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_label("Undo the clean-up").click();
+    h.run_steps(2);
+    until(&mut h, 60, "the model as built", |a| a.open.as_ref().unwrap().cleaning.is_none());
+    assert!(h.state().open.as_ref().unwrap().scan.cleaned.is_none());
     h.get_by_label("Roundabout").click();
     until(&mut h, 10, "the picture of the scan", |a| a.screen == Screen::Add && !a.covers.is_empty());
     shot(&mut h, "8-scans");
@@ -169,15 +197,15 @@ fn a_model_too_large_for_one_piece_of_memory_shows() {
     let pos: Vec<[f32; 3]> = (0..=h).flat_map(|y| (0..=w).map(move |x| at(x, y))).collect();
     let n = w + 1;
     let tri: Vec<[u32; 3]> = (0..h).flat_map(|y| (0..w).flat_map(move |x| { let a = y * n + x; [[a, a + 1, a + n], [a + 1, a + n + 1, a + n]] })).collect();
-    let mut wrapped = Wrapped { pos: pos.clone(), uv: vec![[0.5; 2]; pos.len()], tri: tri.clone(), picture: std::sync::Arc::new(image::RgbImage::from_pixel(8, 8, image::Rgb([200, 30, 30]))) };
+    let mut wrapped = Wrapped { pos: pos.clone(), uv: vec![[0.5; 2]; pos.len()], tri: tri.clone(), picture: std::sync::Arc::new(image::RgbImage::from_pixel(8, 8, image::Rgb([200, 30, 30]))) , bumps: None };
     for t in wrapped.tri.iter_mut().step_by(2) {
         wrapped.pos.push(wrapped.pos[t[0] as usize]);
         wrapped.uv.push([0.5; 2]);
         t[0] = wrapped.pos.len() as u32 - 1;
     }
     assert!(wrapped.pos.len() * 36 > 256 << 20);
-    let scan = Scan { solid: Mesh { col: vec![[200, 30, 30]; pos.len()], pos, tri }, wrapped: Some(wrapped), eyes: vec![], facts: Facts::default(), edits: Edits::default() };
-    let entry = Entry { id: "large".into(), name: "Large".into(), made: 0, inputs: vec![], settings: Default::default(), sorted: Default::default(), facts: Facts::default(), edits: Edits::default(), eyes: vec![] };
+    let scan = Scan { cleaned: None, solid: Mesh { col: vec![[200, 30, 30]; pos.len()], pos, tri }, wrapped: Some(wrapped), eyes: vec![], facts: Facts::default(), edits: Edits::default() };
+    let entry = Entry { cleaned: None, id: "large".into(), name: "Large".into(), made: 0, inputs: vec![], settings: Default::default(), sorted: Default::default(), facts: Facts::default(), edits: Edits::default(), eyes: vec![] };
     let mut h = window(vec![]);
     // The other test may have left its own choices.
     h.state_mut().prefs = Default::default();

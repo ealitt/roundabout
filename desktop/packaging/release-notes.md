@@ -10,18 +10,16 @@ Photos or a video of a small object in, a closed 3D model out. Everything runs o
 
 The Mac apps need macOS 13. Scans from an earlier version stay where they are.
 
-## New in 0.2
+## New in 0.3
 
-- **Extra models show up.** Very large models were built and saved, but the 3D view stayed empty. Open the scan again in this version. There is no need to build it again.
-- **No more stop while coloring.** Now and then a large model ended with an error in its last step.
-- **A graphics chip that drops its work** is noticed now. The step is tried again, and the processor takes over if it happens twice.
-- **Cutting out the object is quicker** where SAM runs on the processor: it outlines 12 photos there in place of 32.
-- **Six example scans** come with the app, with their credits.
-- **An app for Apple silicon alone.** Measuring depth, the longest step, takes about a fifth less time on its graphics chip.
-- **Look at your pictures large**, and go through them with the left and right keys. The tick on a picture leaves it out.
-- **Settings**, behind the cog: light or dark, and the toolbar on the left or the right.
-- **A log** of every step with its time and memory, to see where a build gets stuck. Turn it on in the settings.
-- A new logo, icons, and buttons that react to the pointer.
+- **More points.** Every picture's depth is measured a second time, now knowing what the other pictures found. On the example sets that gives 18 to 40% more points, and fewer stray ones on most of them. Measuring takes longer for it. **Second looks** in the advanced controls sets how often, and 0 goes back to one look.
+- **Clean up** a finished model, with one button each:
+  - **Tidy up** takes away loose bits, spikes and noise, closes holes, and leaves out triangles that the shape doesn't need.
+  - **Make it light** goes down to about 50,000 triangles, for web pages and games.
+  - **Even squares** builds the surface from four-sided faces, for Blender and other editors.
+- Color moves over, and OBJ and GLB keep the fine shape as a normal map. The model as built is kept, so **Undo the clean-up** brings it back.
+- **Show the faces** draws the edges of the triangles or squares on the model.
+- Agents and the command line can do all of this too.
 
 ## The first start
 

@@ -1,5 +1,6 @@
 //! A finished model and the edits on it. Edits are kept apart from the geometry, so each one
 //! can be undone and every export starts from the same clean solid.
+use crate::clean::Cleaned;
 use crate::math::*;
 use crate::object::Report;
 use crate::paint::Wrapped;
@@ -81,6 +82,8 @@ pub struct Scan {
     pub solid: Mesh,
     /// The same surface with a photo picture around it.
     pub wrapped: Option<Wrapped>,
+    /// The same after a clean-up, which then takes its place everywhere.
+    pub cleaned: Option<Cleaned>,
     pub eyes: Vec<Eye>,
     pub facts: Facts,
     pub edits: Edits,
@@ -93,14 +96,25 @@ pub struct Finished {
     pub wrapped: Option<Wrapped>,
     /// Flat faces that the crop made; they have no photo.
     pub caps: Mesh,
+    /// Each two triangles in a row are one four-sided face.
+    pub quads: bool,
     pub check: Check,
     pub millimeters: bool,
 }
 
 impl Scan {
+    /// The surface to show and to export: cleaned, if it was.
+    pub fn shape(&self) -> (&Mesh, Option<&Wrapped>) {
+        self.cleaned.as_ref().map_or((&self.solid, self.wrapped.as_ref()), |c| (&c.solid, c.wrapped.as_ref()))
+    }
     /// Where the solid sits after its turn, before size.
     pub fn turned(&self) -> ([f32; 3], [f32; 3]) {
-        bounds(&solid::place(&self.solid.pos, &self.edits.turn, [0.0; 3], 1.0, [0.0; 3]))
+        bounds(&solid::place(&self.shape().0.pos, &self.edits.turn, [0.0; 3], 1.0, [0.0; 3]))
+    }
+    /// Its longest side, when a size is set.
+    pub fn longest_mm(&self) -> Option<f64> {
+        let (lo, hi) = self.turned();
+        self.edits.mm_per_unit.map(|k| (0..3).map(|a| (hi[a] - lo[a]) as f64).fold(0.0, f64::max) * k)
     }
     /// Sets the size so that the finished model is `mm` long along an axis.
     pub fn set_length(&mut self, axis: usize, mm: f64) -> bool {
@@ -115,8 +129,10 @@ impl Scan {
     pub fn finished(&self, with_picture: bool) -> Finished {
         let e = &self.edits;
         let turn = |p: &[[f32; 3]]| solid::place(p, &e.turn, [0.0; 3], 1.0, [0.0; 3]);
-        let mut m = Mesh { pos: turn(&self.solid.pos), ..self.solid.clone() };
-        let mut pic = self.wrapped.as_ref().filter(|_| with_picture).map(|w| Wrapped { pos: turn(&w.pos), ..w.clone() });
+        let (solid, wrapped) = self.shape();
+        let mut m = Mesh { pos: turn(&solid.pos), ..solid.clone() };
+        let mut quads = self.cleaned.as_ref().is_some_and(|c| c.done.quads);
+        let mut pic = wrapped.filter(|_| with_picture).map(|w| Wrapped { pos: turn(&w.pos), ..w.clone() });
         let mut caps = Mesh::default();
         if let Some((lo, hi)) = e.crop {
             let (flo, fhi) = bounds(&m.pos);
@@ -131,6 +147,7 @@ impl Scan {
                     planes.push((n(-1.0), -hi[a]));
                 }
             }
+            quads &= planes.is_empty();
             for (n, at) in &planes {
                 m = solid::cut_plane(&m, *n, *at, true).0;
                 pic = pic.map(|p| clip(&p, *n, *at));
@@ -151,7 +168,7 @@ impl Scan {
         if let Some(p) = &mut pic {
             set(&mut p.pos);
         }
-        Finished { check: solid::inspect(&m), solid: m, wrapped: pic, caps, millimeters: e.mm_per_unit.is_some() }
+        Finished { check: solid::inspect(&m), solid: m, wrapped: pic, caps, quads, millimeters: e.mm_per_unit.is_some() }
     }
 }
 
@@ -212,8 +229,8 @@ pub mod tests {
         m.col = vec![[40, 80, 200]; m.pos.len()];
         let uv = m.pos.iter().map(|p| [(p[0] + 1.0) / 2.0, p[2] / 2.0]).collect();
         let picture = std::sync::Arc::new(image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([x as u8 * 4, y as u8 * 4, 90])));
-        let wrapped = Some(Wrapped { pos: m.pos.clone(), uv, tri: m.tri.clone(), picture });
-        Scan { solid: m, wrapped, eyes: vec![], facts: Facts::default(), edits: Edits::default() }
+        let wrapped = Some(Wrapped { pos: m.pos.clone(), uv, tri: m.tri.clone(), picture, bumps: None });
+        Scan { solid: m, wrapped, cleaned: None, eyes: vec![], facts: Facts::default(), edits: Edits::default() }
     }
 
     #[test]

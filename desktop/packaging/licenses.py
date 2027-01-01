@@ -35,5 +35,7 @@ rule = '\n' + '=' * 80 + '\n'
 out.write_text('Rust packages in Roundabout for the desktop, each under its own license.\n'
                'The Rust standard library is under MIT or Apache 2.0.\n\n' + '\n'.join(lines)
                + '\n\nThese packages come without a license file; the standard text of the license named applies:\n' + '\n'.join(bare)
-               + ''.join(f'{rule}{chr(10).join(who)}{rule}{text}\n' for text, who in texts.items()), 'utf-8')
+               + ''.join(f'{rule}{chr(10).join(who)}{rule}{text}\n' for text, who in texts.items())
+               # Work by others inside or behind those packages, which they name without its license text.
+               + '\n' + (root / 'packaging/more-licenses.txt').read_text('utf-8'), 'utf-8')
 print(len(found), 'packages,', len(texts), 'texts,', len(bare), 'without a file')

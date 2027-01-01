@@ -2,6 +2,7 @@
 use crate::work::{self, Request};
 use anyhow::{anyhow, bail, Context, Result};
 use roundabout_engine::ffmpeg::Range;
+use roundabout_engine::clean::{Clean, PRESETS};
 use roundabout_engine::job::{Event, Job};
 use roundabout_engine::pipeline::{overall, Input, Settings, STEPS};
 use roundabout_engine::quality::{Kind, LEVELS, LEVERS};
@@ -32,6 +33,13 @@ roundabout-cli build FILES...     Build a model from photos, folders or videos
     --card NAME                   auto (default), off, or a name from cards
 roundabout-cli list               Finished scans
 roundabout-cli export ID FILE     Export one again
+roundabout-cli clean ID           Clean up a finished scan; its model as built is kept
+    --how tidy|light|quads        Tidy it (default), 50,000 triangles for web and games, or
+                                  even four-sided faces for sculpting
+    --pieces PERCENT --spikes true|false --holes true|false --smooth 0-10
+    --faces keep|fewer|triangles|quads --count N
+    --out FILE                    Also export
+    --undo                        Back to the model as it was built
 roundabout-cli picture ID FILE    A picture of it (.png or .jpg)
 roundabout-cli delete ID|--all    Delete one scan, or all of them
 roundabout-cli examples           The example photos and video that come with the app
@@ -75,7 +83,7 @@ struct Args {
     words: Vec<String>,
     flags: Vec<(String, String)>,
 }
-const BARE: [&str; 6] = ["json", "turntable", "keep-table", "open-base", "all", "help"];
+const BARE: [&str; 7] = ["undo", "json", "turntable", "keep-table", "open-base", "all", "help"];
 fn parse(args: Vec<String>) -> Result<Args> {
     let mut a = Args { words: vec![], flags: vec![] };
     let mut it = args.into_iter();
@@ -137,6 +145,33 @@ fn run(args: Vec<String>) -> Result<()> {
             let [id, to] = &a.words[..] else { bail!("roundabout-cli export ID FILE") };
             let (_, scan) = library::open(id)?;
             export::save(&scan, Path::new(to))?.iter().for_each(|p| println!("{}", p.display()));
+            Ok(())
+        }
+        "clean" => {
+            a.only(&["how", "pieces", "spikes", "holes", "smooth", "faces", "count", "out", "undo", "json"])?;
+            let [id] = &a.words[..] else { bail!("roundabout-cli clean ID --how {}", PRESETS.iter().map(|p| p.id).collect::<Vec<_>>().join("|")) };
+            if a.has("undo") {
+                let (_, mut scan) = library::open(id)?;
+                library::keep_clean(id, &mut scan, None)?;
+                println!("{id} is as it was built");
+                return Ok(());
+            }
+            let own = a.flags.iter().filter(|f| !["how", "out", "json"].contains(&f.0.as_str())).map(|(k, v)| (k.clone(), serde_json::from_str(v).unwrap_or_else(|_| v.as_str().into()))).collect();
+            let how = Clean::of(a.one("how").unwrap_or("tidy"), &own)?;
+            let job = teller(json);
+            let (e, scan) = work::clean(id, &how, &job)?;
+            let mut files = vec![];
+            for o in a.all("out") {
+                files.extend(export::save(&scan, Path::new(o))?);
+            }
+            let done = e.cleaned.as_ref().unwrap();
+            if json {
+                println!("{}", serde_json::json!({"scan": e.id, "cleaned": done, "files": files}));
+            } else {
+                eprintln!();
+                println!("{}", done.words(scan.longest_mm()));
+                files.iter().for_each(|p| println!("{}", p.display()));
+            }
             Ok(())
         }
         "picture" => {
@@ -302,14 +337,14 @@ fn teller(json: bool) -> std::sync::Arc<Job> {
         Event::Log(t) if !json => eprintln!("{}{t}", if live { "\r\x1b[K" } else { "" }),
         Event::Log(t) => println!("{}", serde_json::json!({"log": t})),
         Event::Progress { step, fraction, note } => {
-            let all = if step == "download" { fraction } else { overall(step, fraction) };
+            let all = if step == "download" || step == "clean" { fraction } else { overall(step, fraction) };
             let mut l = last.lock().unwrap();
             let now = (step.to_string(), (all * 100.0) as u32);
             if *l == now {
                 return;
             }
             *l = now;
-            let label = STEPS.iter().find(|s| s.0 == step).map_or("Downloading", |s| s.2);
+            let label = STEPS.iter().find(|s| s.0 == step).map_or(if step == "clean" { "Cleaning up" } else { "Downloading" }, |s| s.2);
             if json {
                 println!("{}", serde_json::json!({"step": step, "label": label, "done": (all * 1000.0).round() / 1000.0, "note": note}));
             } else if live {

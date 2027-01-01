@@ -19,6 +19,8 @@ pub struct Wrapped {
     pub uv: Vec<[f32; 2]>,
     pub tri: Vec<[u32; 3]>,
     pub picture: std::sync::Arc<RgbImage>,
+    /// The fine shape that the surface itself no longer has, as a picture of directions.
+    pub bumps: Option<std::sync::Arc<RgbImage>>,
 }
 
 // ── What each photo sees ────────────────────────────────────────────────────────
@@ -129,7 +131,7 @@ impl Soft {
     }
 }
 #[inline(always)]
-fn read(img: &RgbImage, u: f32, v: f32) -> [f32; 3] {
+pub(crate) fn read(img: &RgbImage, u: f32, v: f32) -> [f32; 3] {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let x = (u * w as f32 - 0.5).clamp(0.0, w as f32 - 1.001);
     let y = (v * h as f32 - 0.5).clamp(0.0, h as f32 - 1.001);
@@ -384,42 +386,15 @@ impl<'a> Painter<'a> {
             p.lo = lo;
             p.size = [hi[0] - lo[0], hi[1] - lo[1]];
         });
-        // Laid out in rows, tallest first, at the largest size that fits, never above the
-        // photos' own.
+        // At the largest size that fits, never above the photos' own.
         patches.sort_by(|a, b| b.size[1].total_cmp(&a.size[1]));
-        const PAD: u32 = 2;
-        let lay = |patches: &mut [Patch], s: f32| -> Option<u32> {
-            let (mut x, mut y, mut row) = (0u32, 0u32, 0u32);
-            for p in patches {
-                let w = (p.size[0] * s).ceil() as u32 + 1 + 2 * PAD;
-                let h = (p.size[1] * s).ceil() as u32 + 1 + 2 * PAD;
-                if x + w > side {
-                    (x, y, row) = (0, y + row, 0);
-                }
-                if w > side || y + h > side {
-                    return None;
-                }
-                p.at = [x, y];
-                x += w;
-                row = row.max(h);
-            }
-            Some(y + row)
-        };
-        let (mut lo, mut hi) = (0.0f32, 1.0f32);
-        if lay(&mut patches, 1.0).is_none() {
-            for _ in 0..14 {
-                let s = (lo + hi) / 2.0;
-                if lay(&mut patches, s).is_some() { lo = s } else { hi = s }
-            }
-        } else {
-            lo = 1.0;
-        }
-        let used = lay(&mut patches, lo).ok_or_else(|| anyhow::anyhow!("{} patches don't fit a picture of {side} pixels", patches.len()))?;
+        let (lo, at, used) = pack(&patches.iter().map(|p| p.size).collect::<Vec<_>>(), side, 1.0)?;
+        patches.iter_mut().zip(at).for_each(|(p, a)| p.at = a);
         let high = used.next_multiple_of(64).min(side).max(64);
         job.log(format!("{} patches from {} photos at {:.0}% of their size", patches.len(), self.views.len(), lo * 100.0));
 
         // The model's corners, one for each patch they lie on.
-        let mut out = Wrapped { pos: vec![], uv: vec![], tri: vec![[0; 3]; m.tri.len()], picture: Default::default() };
+        let mut out = Wrapped { pos: vec![], uv: vec![], tri: vec![[0; 3]; m.tri.len()], picture: Default::default(), bumps: None };
         let mut first = vec![];
         {
             let mut have: Map<u32, u32> = Map::default();
@@ -513,8 +488,219 @@ impl<'a> Painter<'a> {
     }
 }
 
+const PAD: u32 = 2;
+/// Places for patches of these sizes, tallest first, in rows on a picture `side` wide: at
+/// the largest scale that fits, `most` or below. → the scale, each place, the height used
+fn pack(sizes: &[[f32; 2]], side: u32, most: f32) -> Result<(f32, Vec<[u32; 2]>, u32)> {
+    let lay = |s: f32| -> Option<(Vec<[u32; 2]>, u32)> {
+        let (mut x, mut y, mut row) = (0u32, 0u32, 0u32);
+        let mut at = Vec::with_capacity(sizes.len());
+        for p in sizes {
+            let w = (p[0] * s).ceil() as u32 + 1 + 2 * PAD;
+            let h = (p[1] * s).ceil() as u32 + 1 + 2 * PAD;
+            if x + w > side {
+                (x, y, row) = (0, y + row, 0);
+            }
+            if w > side || y + h > side {
+                return None;
+            }
+            at.push([x, y]);
+            x += w;
+            row = row.max(h);
+        }
+        Some((at, y + row))
+    };
+    if let Some((at, used)) = lay(most) {
+        return Ok((most, at, used));
+    }
+    let (mut lo, mut hi) = (0.0f32, most);
+    for _ in 0..24 {
+        let s = (lo + hi) / 2.0;
+        if lay(s).is_some() { lo = s } else { hi = s }
+    }
+    let (at, used) = lay(lo).ok_or_else(|| anyhow::anyhow!("{} patches don't fit a picture of {side} pixels", sizes.len()))?;
+    Ok((lo, at, used))
+}
+
+/// Lays any surface flat, without photos: neighbors that face much the same way stay
+/// together as one patch. → the surface without its picture, and the height it needs
+pub(crate) fn lay_out(m: &Mesh, side: u32) -> Result<(Wrapped, u32)> {
+    let near = neighbors(&m.tri);
+    let face: Vec<([f32; 3], f32)> = m
+        .tri
+        .par_iter()
+        .map(|t| {
+            let p = t.map(|i| m.pos[i as usize].map(|v| v as f64));
+            let n = crate::math::cross(&crate::math::sub(&p[1], &p[0]), &crate::math::sub(&p[2], &p[0]));
+            let l = crate::math::norm(&n);
+            (n.map(|v| (v / l.max(1e-300)) as f32), l as f32)
+        })
+        .collect();
+    let dot = |a: &[f32; 3], b: &[f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |a: [f32; 3]| { let l = dot(&a, &a).sqrt().max(1e-30); a.map(|v| v / l) };
+    let mut of = vec![u32::MAX; m.tri.len()];
+    let mut axes: Vec<[f32; 3]> = vec![];
+    let mut todo: std::collections::VecDeque<u32> = (0..m.tri.len() as u32).collect();
+    while let Some(s) = todo.pop_front() {
+        if of[s as usize] != u32::MAX {
+            continue;
+        }
+        let id = axes.len() as u32;
+        of[s as usize] = id;
+        let mut list = vec![s];
+        let mut sum = face[s as usize].0.map(|v| v * face[s as usize].1.max(1e-20));
+        let mut k = 0;
+        while k < list.len() {
+            for n in near[list[k] as usize] {
+                if n != u32::MAX && of[n as usize] == u32::MAX && dot(&face[n as usize].0, &unit(sum)) > 0.64 {
+                    of[n as usize] = id;
+                    list.push(n);
+                    (0..3).for_each(|a| sum[a] += face[n as usize].0[a] * face[n as usize].1);
+                }
+            }
+            k += 1;
+        }
+        // The middle may have moved on: what no longer faces it starts a patch of its own. So
+        // does what would lie on top of the rest, as when a patch has grown around a ring.
+        let axis = unit(sum);
+        let axis = if dot(&face[s as usize].0, &axis) < 0.35 { face[s as usize].0 } else { axis };
+        let (e1, e2) = crate::math::basis(&axis.map(|v| v as f64));
+        let (e1, e2) = (e1.map(|v| v as f32), e2.map(|v| v as f32));
+        let flat = |f: u32| m.tri[f as usize].map(|i| [dot(&m.pos[i as usize], &e1), dot(&m.pos[i as usize], &e2), 0.0]);
+        let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+        list.iter().flat_map(|f| flat(*f)).for_each(|q| (0..2).for_each(|k| { lo[k] = lo[k].min(q[k]); hi[k] = hi[k].max(q[k]); }));
+        let area = ((hi[0] - lo[0]) * (hi[1] - lo[1])).max(1e-30);
+        let fine = ((list.len() as f32 * 12.0).max(64.0) / area).sqrt().min(4000.0 / (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-20));
+        let (w, h) = (((hi[0] - lo[0]) * fine) as usize + 2, ((hi[1] - lo[1]) * fine) as usize + 2);
+        let mut taken = vec![false; w * h];
+        for f in &list {
+            let q = flat(*f).map(|q| [(q[0] - lo[0]) * fine, (q[1] - lo[1]) * fine, 0.0]);
+            let mut over = dot(&face[*f as usize].0, &axis) < 0.35;
+            let mut mine = vec![];
+            raster_wide(&q, w, h, |i, b| if b.iter().all(|v| *v > 0.05) { over |= taken[i]; mine.push(i); });
+            if over && *f != s {
+                of[*f as usize] = u32::MAX;
+                todo.push_back(*f);
+            } else {
+                mine.into_iter().for_each(|i| taken[i] = true);
+            }
+        }
+        axes.push(axis);
+    }
+    // Scraps join a patch beside them.
+    for _ in 0..3 {
+        let mut count = vec![0u32; axes.len()];
+        of.iter().for_each(|i| count[*i as usize] += 1);
+        for f in 0..of.len() {
+            if count[of[f] as usize] < 12 {
+                let to = near[f].iter().filter(|n| **n != u32::MAX).map(|n| of[*n as usize]).filter(|i| count[*i as usize] >= 12).map(|i| (dot(&face[f].0, &axes[i as usize]), i)).max_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((_, i)) = to.filter(|t| t.0 > 0.5) {
+                    of[f] = i;
+                }
+            }
+        }
+    }
+    struct Patch {
+        faces: Vec<u32>,
+        e: [[f32; 3]; 2],
+        lo: [f32; 2],
+        size: [f32; 2],
+    }
+    let mut lists: Vec<Vec<u32>> = vec![vec![]; axes.len()];
+    of.iter().enumerate().for_each(|(f, i)| lists[*i as usize].push(f as u32));
+    let mut patches: Vec<Patch> = lists
+        .into_par_iter()
+        .zip(&axes)
+        .filter(|(l, _)| !l.is_empty())
+        .map(|(faces, n)| {
+            let (a, b) = crate::math::basis(&n.map(|v| v as f64));
+            // Right-handed seen from outside, whatever way the basis turns.
+            let c = crate::math::cross(&a, &b);
+            let b = if (0..3).map(|k| c[k] * n[k] as f64).sum::<f64>() < 0.0 { b.map(|v| -v) } else { b };
+            let mut best = (f32::INFINITY, [[0f32; 3]; 2], [0f32; 2], [0f32; 2]);
+            // Turned to lie in the lowest box.
+            for turn in 0..8 {
+                let (s, c) = (turn as f64 * std::f64::consts::PI / 8.0).sin_cos();
+                let e = [std::array::from_fn(|k| (a[k] * c + b[k] * s) as f32), std::array::from_fn(|k| (b[k] * c - a[k] * s) as f32)];
+                let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+                for i in faces.iter().flat_map(|f| m.tri[*f as usize]) {
+                    for k in 0..2 {
+                        let v = dot(&m.pos[i as usize], &e[k]);
+                        (lo[k], hi[k]) = (lo[k].min(v), hi[k].max(v));
+                    }
+                }
+                let size = [hi[0] - lo[0], hi[1] - lo[1]];
+                if size[0] * size[1] < best.0 {
+                    best = (size[0] * size[1], e, lo, size);
+                }
+            }
+            Patch { faces, e: best.1, lo: best.2, size: best.3 }
+        })
+        .collect();
+    patches.sort_by(|a, b| b.size[1].total_cmp(&a.size[1]));
+    let widest = patches.iter().map(|p| p.size[0].max(p.size[1])).fold(1e-30, f32::max);
+    let (scale, at, used) = pack(&patches.iter().map(|p| p.size).collect::<Vec<_>>(), side, side as f32 / widest)?;
+    let high = used.next_multiple_of(64).min(side).max(64);
+    let mut out = Wrapped { pos: vec![], uv: vec![], tri: vec![[0; 3]; m.tri.len()], picture: Default::default(), bumps: None };
+    let mut have: Map<u32, u32> = Map::default();
+    for (p, at) in patches.iter().zip(at) {
+        have.clear();
+        for f in &p.faces {
+            out.tri[*f as usize] = m.tri[*f as usize].map(|i| {
+                *have.entry(i).or_insert_with(|| {
+                    let q = m.pos[i as usize];
+                    out.pos.push(q);
+                    let u = |k: usize| (at[k] + PAD) as f32 + (dot(&q, &p.e[k]) - p.lo[k]) * scale + 0.5;
+                    // The picture's rows run down, so the patch is not mirrored on it.
+                    out.uv.push([u(0) / side as f32, ((at[1] + PAD) as f32 + p.size[1] * scale - (dot(&q, &p.e[1]) - p.lo[1]) * scale + 0.5) / high as f32]);
+                    out.pos.len() as u32 - 1
+                })
+            });
+        }
+    }
+    Ok((out, high))
+}
+
+/// Directions for shading: of each corner, the same on both sides of a seam, and the way
+/// the picture runs there (with the sign glTF wants for its upward way).
+pub fn frames(w: &Wrapped) -> (Vec<[f32; 3]>, Vec<[f32; 4]>) {
+    let dot = |a: &[f32; 3], b: &[f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let mut one: std::collections::HashMap<[u32; 3], u32> = std::collections::HashMap::with_capacity(w.pos.len());
+    let id: Vec<u32> = w.pos.iter().map(|p| { let n = one.len() as u32; *one.entry(p.map(|v| (v + 0.0).to_bits())).or_insert(n) }).collect();
+    let mut sum = vec![[0f32; 3]; one.len()];
+    let (mut along, mut up) = (vec![[0f32; 3]; w.pos.len()], vec![[0f32; 3]; w.pos.len()]);
+    for t in &w.tri {
+        let p = t.map(|i| w.pos[i as usize]);
+        let (a, b): ([f32; 3], [f32; 3]) = (std::array::from_fn(|k| p[1][k] - p[0][k]), std::array::from_fn(|k| p[2][k] - p[0][k]));
+        let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let u = t.map(|i| w.uv[i as usize]);
+        let (du, dv) = ([u[1][0] - u[0][0], u[2][0] - u[0][0]], [u[1][1] - u[0][1], u[2][1] - u[0][1]]);
+        let turn = (du[0] * dv[1] - du[1] * dv[0]).signum();
+        for i in t {
+            let i = *i as usize;
+            (0..3).for_each(|k| sum[id[i] as usize][k] += n[k]);
+            (0..3).for_each(|k| along[i][k] += (a[k] * dv[1] - b[k] * dv[0]) * turn);
+            (0..3).for_each(|k| up[i][k] -= (b[k] * du[0] - a[k] * du[1]) * turn);
+        }
+    }
+    let nrm: Vec<[f32; 3]> = id.par_iter().map(|i| { let v = sum[*i as usize]; let l = dot(&v, &v).sqrt(); if l > 0.0 { v.map(|x| x / l) } else { [0.0, 0.0, 1.0] } }).collect();
+    let tan = (0..w.pos.len())
+        .into_par_iter()
+        .map(|i| {
+            let (n, t) = (nrm[i], along[i]);
+            let d = dot(&n, &t);
+            let mut v: [f32; 3] = std::array::from_fn(|k| t[k] - n[k] * d);
+            let l = dot(&v, &v).sqrt();
+            v = if l > 1e-30 { v.map(|x| x / l) } else { crate::math::basis(&n.map(|x| x as f64)).0.map(|x| x as f32) };
+            let b = [n[1] * v[2] - n[2] * v[1], n[2] * v[0] - n[0] * v[2], n[0] * v[1] - n[1] * v[0]];
+            [v[0], v[1], v[2], if dot(&b, &up[i]) < 0.0 { -1.0 } else { 1.0 }]
+        })
+        .collect();
+    (nrm, tan)
+}
+
 #[inline(always)]
-fn raster_wide(p: &[[f32; 3]; 3], w: usize, h: usize, mut f: impl FnMut(usize, [f32; 3])) {
+pub(crate) fn raster_wide(p: &[[f32; 3]; 3], w: usize, h: usize, mut f: impl FnMut(usize, [f32; 3])) {
     let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
     let edge = (0..3).map(|k| (p[k][0] - p[(k + 1) % 3][0]).hypot(p[k][1] - p[(k + 1) % 3][1])).fold(0.0, f32::max);
     if area.abs() < 1e-6 {
@@ -540,7 +726,7 @@ fn raster_wide(p: &[[f32; 3]; 3], w: usize, h: usize, mut f: impl FnMut(usize, [
 }
 
 /// Paints the rim around each patch in its own color, so smoothing never reads bare canvas.
-fn spread_out(picture: &mut [u8], painted: &mut [u8], w: usize, h: usize, times: usize) {
+pub(crate) fn spread_out(picture: &mut [u8], painted: &mut [u8], w: usize, h: usize, times: usize) {
     for _ in 0..times {
         let was = painted.to_vec();
         let from = picture.to_vec();

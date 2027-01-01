@@ -1,6 +1,8 @@
 //! Roundabout's engine: photos or video in, a closed colored 3D model out.
 #![allow(unexpected_cfgs)] // from the multiversion macro
 pub mod carve;
+pub mod clean;
+pub mod confirm;
 pub mod depth;
 pub mod essential;
 pub mod export;

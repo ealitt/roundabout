@@ -356,6 +356,11 @@ fn cap(rim: &[(u32, u32)], pos: &[P], n: P) -> Vec<Tri> {
     out
 }
 
+/// How many open rims there are.
+pub fn holes(m: &Mesh) -> usize {
+    loops(&open_edges(&m.tri)).len()
+}
+
 /// Closes holes: each open rim up to `widest` around gets faces across it. A longer one does
 /// too when it lies within `flat` of a plane, like a cut.
 pub fn close_holes(m: &Mesh, widest: f32, flat: f32) -> Mesh {

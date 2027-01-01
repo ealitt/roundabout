@@ -235,7 +235,7 @@ mod tests {
     fn a_ball_becomes_one_clean_layer_of_points() {
         let (flats, cams, model, _) = crate::depth::tests::ball_scene();
         let focus = Focus { center: [0.0; 3], radius: 2.6, distance: 6.0 };
-        let plan = Plan { sources: 4, sweeps: 4, radius: 3, step: 1, thorough: false };
+        let plan = Plan { sources: 4, sweeps: 4, radius: 3, step: 1, thorough: false, again: 0 };
         let t = tasks(&model, &cams, &focus, &plan);
         let job = Job::quiet();
         let (mut maps, flats) = measure(flats, &t, plan, 0.6, None, &job).unwrap();

@@ -1,12 +1,13 @@
 //! The finished model: look at it, give it its size, take it along.
 use super::{add::count, in_words, theme, App, Msg};
 use eframe::egui::{self, vec2, RichText, Ui};
+use roundabout_engine::clean::{self, Faces};
 use roundabout_engine::export::{self, FORMATS};
 use roundabout_engine::model::{Edits, Scan};
 use roundabout_engine::quality::LEVELS;
 
 fn copy(s: &Scan) -> Scan {
-    Scan { solid: s.solid.clone(), wrapped: s.wrapped.clone(), eyes: vec![], facts: s.facts.clone(), edits: s.edits }
+    Scan { solid: s.solid.clone(), wrapped: s.wrapped.clone(), cleaned: s.cleaned.clone(), eyes: vec![], facts: s.facts.clone(), edits: s.edits }
 }
 
 impl App {
@@ -39,6 +40,10 @@ impl App {
                     let (icon, word) = if v.shape_only { ("color", "Show color") } else { ("cube", "Show shape only") };
                     if theme::with_icon(ui, icon, word).clicked() {
                         v.shape_only = !v.shape_only;
+                        v.redraw();
+                    }
+                    if v.has_edges() && theme::with_icon(ui, "mesh", if v.faces { "Hide the faces" } else { "Show the faces" }).clicked() {
+                        v.faces = !v.faces;
                         v.redraw();
                     }
                     if theme::with_icon(ui, if v.turning { "stop" } else { "turn" }, if v.turning { "Stop turning" } else { "Turn slowly" }).clicked() {
@@ -162,6 +167,74 @@ impl App {
             edited = true;
         }
 
+        let mut tidy = None;
+        ui.add_space(10.0);
+        theme::heading(ui, "Clean up");
+        if let Some((job, note, inside)) = &o.cleaning {
+            ui.add(egui::ProgressBar::new(*inside).desired_height(8.0));
+            ui.horizontal(|ui| {
+                theme::soft(ui, if note.is_empty() { "Cleaning up" } else { note });
+                if theme::quiet(ui, "Stop").clicked() {
+                    job.cancel();
+                }
+            });
+        } else {
+            if advanced {
+                let c = &mut o.clean;
+                ui.horizontal(|ui| {
+                    ui.label("Drop pieces under");
+                    let mut p = c.pieces * 100.0;
+                    if ui.add(egui::DragValue::new(&mut p).range(0.0..=100.0).speed(0.5).suffix(" %")).on_hover_text("Share of the largest piece. 0 keeps every loose piece.").changed() {
+                        c.pieces = p / 100.0;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut c.spikes, "Spikes");
+                    ui.checkbox(&mut c.holes, "Close holes");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Even out noise");
+                    ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(60.0);
+                    ui.add(egui::Slider::new(&mut c.smooth, 0..=10)).on_hover_text("Edges stay sharp. 0 is off.");
+                });
+                ui.horizontal(|ui| {
+                    let name = |f: Faces| match f { Faces::Keep => "Keep all faces", Faces::Fewer => "Fewest, same shape", Faces::Triangles => "Triangles", Faces::Quads => "Squares" };
+                    egui::ComboBox::from_id_salt("faces").width(150.0).selected_text(name(c.faces)).show_ui(ui, |ui| {
+                        for f in [Faces::Keep, Faces::Fewer, Faces::Triangles, Faces::Quads] {
+                            ui.selectable_value(&mut c.faces, f, name(f));
+                        }
+                    });
+                    if matches!(c.faces, Faces::Triangles | Faces::Quads) {
+                        let most = if c.faces == Faces::Quads { clean::QUADS } else { clean::COUNT.1 };
+                        c.count = c.count.clamp(clean::COUNT.0, most);
+                        let r = ui.add(egui::DragValue::new(&mut c.count).range(clean::COUNT.0..=most).speed(200));
+                        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "Number of faces"));
+                    }
+                });
+                if theme::with_icon(ui, "broom", "Clean up").clicked() {
+                    tidy = Some(Some(o.clean));
+                }
+            } else {
+                for c in clean::PRESETS {
+                    if theme::with_icon(ui, match c.id { "tidy" => "broom", "quads" => "squares", _ => "mesh" }, c.label).on_hover_text(c.about).clicked() {
+                        o.clean = c.how;
+                        tidy = Some(Some(c.how));
+                    }
+                }
+            }
+            match &o.entry.cleaned {
+                Some(d) => {
+                    theme::soft(ui, d.words(o.scan.longest_mm()));
+                    if theme::quiet(ui, "Undo the clean-up").clicked() {
+                        tidy = Some(None);
+                    }
+                }
+                None => {
+                    theme::soft(ui, if advanced { "The model as built is kept, so a clean-up can be undone." } else { "Tidy up takes away loose bits, spikes and noise. The model as built is kept, so you can go back." });
+                }
+            }
+        }
+
         ui.add_space(10.0);
         theme::heading(ui, "Export");
         let mut kind = None;
@@ -202,6 +275,9 @@ impl App {
         }
         if edited {
             self.edited();
+        }
+        if let Some(how) = tidy {
+            self.clean(how);
         }
 
         ui.add_space(10.0);

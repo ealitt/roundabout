@@ -43,7 +43,7 @@ fn an_agent_can_find_its_way() {
     assert_eq!(a.ask("initialize", json!({"protocolVersion": "2025-06-18"}))["serverInfo"]["name"], "roundabout");
     writeln!(a.1, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
     let tools = a.ask("tools/list", json!({}))["tools"].as_array().unwrap().len();
-    assert_eq!(tools, 16);
+    assert_eq!(tools, 17);
     let six = a.fine("list_examples", json!({}));
     assert!(six["examples"].as_array().unwrap().len() == 6 && std::path::Path::new(six["examples"][0]["path"].as_str().unwrap()).is_dir());
     assert!(a.call("read_log", json!({}))["content"][0]["text"].as_str().unwrap().contains("Roundabout for agents"));
@@ -76,6 +76,12 @@ fn an_agent_can_find_its_way() {
         assert_eq!(a.call("view_scan", json!({"scan": id}))["content"][0]["type"], "image");
         let sized = a.fine("edit_scan", json!({"scan": id, "length": {"axis": "z", "mm": 80}, "crop": {"min": [0, 0, 0.2], "max": [1, 1, 1]}}));
         assert!((sized["size"][2].as_f64().unwrap() - 80.0).abs() < 0.5 && sized["closed"] == true, "{sized}");
+        let clean = a.fine("clean_scan", json!({"scan": id, "how": "light", "faces": "triangles", "count": 5000}));
+        assert!(clean["closed"] == true && (2000..6000).contains(&clean["triangles"].as_u64().unwrap()), "{clean}");
+        assert_eq!(a.call("view_scan", json!({"scan": id}))["content"][0]["type"], "image");
+        a.refused("clean_scan", json!({"scan": id, "smooth": 99}), "smooth");
+        let back = a.fine("clean_scan", json!({"scan": id, "undo": true}));
+        assert!(back["cleaned"].is_null(), "{back}");
         let to = data.join("hound.3mf");
         a.fine("export_scan", json!({"scan": id, "path": to}));
         a.refused("export_scan", json!({"scan": id, "path": to}), "already there");

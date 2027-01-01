@@ -7,10 +7,19 @@ Roundabout for the desktop is Copyright (c) 2026 Eammon Littler, under the MIT l
 - Finding details, comparing pictures and the refinement of camera positions build on parts of
   [WebSfM](https://github.com/felixdahle/websfm), Copyright (c) 2026 Felix Dahle, MIT (`crates/solvers/LICENSE`).
 - The marching cubes tables come from the `poisson_reconstruction` crate, MIT or Apache 2.0 (`crates/solvers/cubes`).
+- Making a model lighter uses [meshoptimizer](https://github.com/zeux/meshoptimizer) by Arseny Kapoulkine, MIT, through the `meshopt` crate.
+- Even squares come from [quadrs](https://github.com/vidstige/quadrs), MIT, which follows
+  [Instant Meshes](https://github.com/wjakob/instant-meshes) by Wenzel Jakob and others, BSD 3-Clause.
+- Bridging gaps between depths uses `delaunator`, ISC, by Mapbox and others.
 - Other Rust packages are listed in `Cargo.lock`, each under its own license. Their notices are in `licenses/Rust-packages.txt`.
 
 The order of work and some ideas follow the published documentation of Spirula Studio and
 LichtFeld Studio, which are under the GPL. The code is this project's own; none of theirs is in here.
+
+The second look at each picture's depth, where the others confirm it, follows two papers by Qingshan Xu
+and Wenbing Tao: *Multi-Scale Geometric Consistency Guided Multi-View Stereo* (2019) and *Planar Prior
+Assisted PatchMatch Multi-View Stereo* (2020). Evening out noise follows *Bilateral Normal Filtering for
+Mesh Denoising* by Youyi Zheng and others (2011).
 
 **Next to the app, as files of their own**
 

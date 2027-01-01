@@ -13,6 +13,7 @@ pub mod view3d;
 
 use crate::work::{self, Request};
 use eframe::egui::{self, ColorImage, RichText, TextureHandle, Ui};
+use roundabout_engine::clean::Clean;
 use roundabout_engine::ffmpeg::{self, Clip, Range};
 use roundabout_engine::job::{Event, Job, Snapshot, Trouble};
 use roundabout_engine::library::{self, Entry};
@@ -130,6 +131,8 @@ pub enum Msg {
     Cover(String, ColorImage),
     Got(std::result::Result<(), String>),
     Saved(std::result::Result<Vec<PathBuf>, String>),
+    /// A clean-up of the scan with this id, done or taken back. None: stopped.
+    Cleaned(String, Box<Option<std::result::Result<(Entry, Scan, Ready), String>>>),
     Files(Vec<PathBuf>),
 }
 /// Sends news to the window and wakes it.
@@ -161,6 +164,9 @@ pub struct Open {
     pub again: String,
     /// The finished size, worked out again after every edit.
     pub size: [f32; 3],
+    /// The clean-up to do next, and the one under way: what it is at, and how far.
+    pub clean: Clean,
+    pub cleaning: Option<(Arc<Job>, String, f32)>,
 }
 
 pub struct App {
@@ -505,7 +511,8 @@ impl App {
             v.show_scan(&scan, ready);
         }
         let again = roundabout_engine::quality::LEVELS.iter().skip_while(|l| l.id != entry.facts.quality).nth(1).map_or(entry.facts.quality.clone(), |l| l.id.into());
-        let mut o = Open { entry, scan, axis: 2, length: String::new(), saved: None, saving: false, again, size: [0.0; 3] };
+        let clean = entry.cleaned.as_ref().and_then(|d| d.how).unwrap_or_default();
+        let mut o = Open { entry, scan, axis: 2, length: String::new(), saved: None, saving: false, again, size: [0.0; 3], clean, cleaning: None };
         o.measure();
         self.open = Some(o);
         self.screen = Screen::Model;
@@ -521,6 +528,34 @@ impl App {
                 Ok(e) => o.entry = e,
                 Err(e) => self.sorry("This change could not be saved", in_words(&e)),
             }
+        }
+    }
+    /// Cleans the open model beside the window, or takes the clean-up back.
+    pub fn clean(&mut self, how: Option<Clean>) {
+        let room = self.view.as_ref().map_or(Default::default(), |v| v.room());
+        let Some(o) = &self.open else { return };
+        let id = o.entry.id.clone();
+        let post = self.post.clone();
+        let job = Job::new(move |e| if let Event::Progress { step: "clean", fraction, note } = e { post.send(Msg::Step("clean", fraction, note)) });
+        let (j, i) = (job.clone(), id.clone());
+        self.aside(move |p| {
+            let run = || -> anyhow::Result<(Entry, Scan, Ready)> {
+                let (e, s) = match &how {
+                    Some(h) => work::clean(&i, h, &j)?,
+                    None => {
+                        let (_, mut s) = library::open(&i)?;
+                        (library::keep_clean(&i, &mut s, None)?, s)
+                    }
+                };
+                let r = view3d::ready(&s, room);
+                Ok((e, s, r))
+            };
+            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| Err(anyhow::anyhow!("The clean-up broke off. Try less smoothing or another number of faces.")));
+            p.send(Msg::Cleaned(i, Box::new(if j.cancelled() && out.is_err() { None } else { Some(out.map_err(|e| in_words(&e))) })));
+        });
+        if let Some(o) = &mut self.open {
+            o.cleaning = Some((job, String::new(), 0.0));
+            o.saved = None;
         }
     }
     /// The same photos again, to build at another level or with other settings.
@@ -644,6 +679,32 @@ impl App {
                             self.clicking.note.clear();
                         }
                         Err(e) => self.clicking.note = e,
+                    }
+                }
+                Msg::Step("clean", inside, note) => {
+                    if let Some((_, n, f)) = self.open.as_mut().and_then(|o| o.cleaning.as_mut()) {
+                        (*n, *f) = (note, inside);
+                    }
+                }
+                Msg::Cleaned(id, r) => {
+                    let Some(o) = self.open.as_mut().filter(|o| o.entry.id == id) else { continue };
+                    o.cleaning = None;
+                    match *r {
+                        None => {}
+                        Some(Err(e)) => self.sorry("The clean-up did not work", e),
+                        Some(Ok((e, s, ready))) => {
+                            // Edits made meanwhile stay.
+                            o.entry.cleaned = e.cleaned;
+                            o.scan.cleaned = s.cleaned;
+                            o.measure();
+                            if let Some(v) = &mut self.view {
+                                let from = (v.around, v.above, v.away);
+                                v.show_scan(&o.scan, ready);
+                                (v.around, v.above, v.away) = from;
+                            }
+                            self.covers.remove(&id);
+                            self.refresh_library();
+                        }
                     }
                 }
                 Msg::Step(step, inside, note) => {

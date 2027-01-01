@@ -4,6 +4,7 @@ use crate::cli;
 use crate::work::{self, Request};
 use anyhow::{bail, Context, Result};
 use base64::Engine as _;
+use roundabout_engine::clean::{Clean, PRESETS};
 use roundabout_engine::job::{Event, Job, Trouble};
 use roundabout_engine::library::{self, Entry};
 use roundabout_engine::model::Scan;
@@ -110,6 +111,17 @@ fn tools() -> Value {
             ("quarter_turn".into(), json!({"type": "string", "enum": ["x", "y", "z"], "description": "Turns it 90 degrees about this axis. z points up"})),
             ("crop".into(), json!({"type": "object", "description": "Keep this share of the model on each axis, 0 to 1", "properties": {"min": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "max": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}}, "required": ["min", "max"], "additionalProperties": false})),
             ("reset".into(), json!({"type": "boolean", "description": "Take back every turn, crop and size"})),
+        ], &["scan"], false, false),
+        tool("clean_scan", "Cleans or lightens a finished scan: loose pieces, spikes, holes, noise, fewer triangles, or even four-sided faces. Color moves over, and fine shape too, as a normal map. Always starts from the model as built, which is kept; undo brings it back. Look at it after with view_scan. Takes seconds, up to a minute or two for a very fine model.", vec![
+            id(),
+            ("how".into(), json!({"type": "string", "enum": PRESETS.iter().map(|p| p.id).collect::<Vec<_>>(), "default": "tidy", "description": PRESETS.iter().map(|p| format!("{}: {}", p.id, p.about)).collect::<Vec<_>>().join(" ")})),
+            ("pieces".into(), json!({"type": "number", "minimum": 0, "maximum": 100, "description": "Drop pieces smaller than this percentage of the largest one"})),
+            ("spikes".into(), json!({"type": "boolean"})),
+            ("holes".into(), json!({"type": "boolean"})),
+            ("smooth".into(), json!({"type": "integer", "minimum": 0, "maximum": 10, "description": "How strongly noise is evened out. Edges stay"})),
+            ("faces".into(), json!({"type": "string", "enum": ["keep", "fewer", "triangles", "quads"], "description": "fewer: as few as show the same shape. triangles and quads: about count of them"})),
+            ("count".into(), json!({"type": "integer", "minimum": 500, "maximum": 5000000, "description": "Faces to aim for, at most 100000 with quads"})),
+            ("undo".into(), json!({"type": "boolean", "description": "Take the clean-up back instead"})),
         ], &["scan"], false, false),
         tool("export_scan", "Writes the model to a file. The ending decides the kind: .3mf or .stl for printing, .obj or .glb with color, .ply.", vec![id(), text("path", "Full path to write to"), ("replace".into(), json!({"type": "boolean", "description": "Write over a file that is already there"}))], &["scan", "path"], false, false),
         tool("delete_scan", "Deletes one finished scan for good. The photos stay. Only when the person asked.", vec![id()], &["scan"], false, true),
@@ -282,6 +294,17 @@ impl Server {
                 let e = library::change(&e.id, word("name"), Some(s.edits))?;
                 Out::Json(report(&(e, s)))
             }
+            "clean_scan" => {
+                let id = word("scan").unwrap_or("").to_string();
+                if yes("undo") == Some(true) {
+                    let (_, mut s) = scan()?;
+                    let e = library::keep_clean(&id, &mut s, None)?;
+                    return Ok(Out::Json(report(&(e, s))));
+                }
+                let own = a.iter().filter(|(k, _)| !["scan", "how", "undo"].contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+                let how = Clean::of(word("how").unwrap_or("tidy"), &own)?;
+                Out::Json(report(&work::clean(&id, &how, &Job::quiet())?))
+            }
             "export_scan" => {
                 let (_, s) = scan()?;
                 let to = PathBuf::from(word("path").unwrap_or(""));
@@ -381,7 +404,8 @@ fn report((e, s): &(Entry, Scan)) -> Value {
         "scan": e.id, "name": e.name, "quality": e.facts.quality, "closed": f.check.closed,
         "size": f.check.size, "size_unit": if f.millimeters { "mm" } else { "none, no size set" },
         "volume_ml": f.millimeters.then(|| (f.check.volume / 100.0).round() / 10.0),
-        "triangles": f.check.triangles, "photo_color": s.wrapped.is_some(),
+        "triangles": f.check.triangles, "photo_color": s.shape().1.is_some(),
+        "cleaned": s.cleaned.as_ref().map(|c| json!({"did": c.done.words(s.longest_mm()), "how": c.done.how, "triangles_as_built": c.done.before, "four_sided": c.done.quads, "moved_share": c.done.moved, "moved_most_share": c.done.moved_most, "undo": "clean_scan with undo"})),
         "pictures": {"given": e.facts.given, "used": e.facts.used, "placed": e.facts.placed, "left_out": e.sorted},
         "placed_share": (share * 100.0).round() / 100.0, "seconds": e.facts.seconds.round(), "worked_on": e.facts.device, "settings": e.settings, "advice": advice,
     })

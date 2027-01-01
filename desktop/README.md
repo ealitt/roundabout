@@ -27,12 +27,17 @@ If cutting out the object doesn't work on Windows, install Microsoft's
    standing-still frames are left out, and you can trim the clip.
 2. **Set up**: build Preview first, then a higher level. Turn on **Cut out the object** if the
    background gets in the way: by itself, by clicking on it, or in words.
-3. **Model**: set the size from one measurement, turn it upright, export 3MF, STL, OBJ, GLB or PLY.
+3. **Model**: set the size from one measurement, turn it upright, clean it up, export 3MF, STL, OBJ, GLB or PLY.
+
+**Clean up** has three buttons. **Tidy up** takes away loose bits, spikes and noise, and triangles that the shape
+doesn't need. **Make it light** goes down to about 50,000 triangles for web pages and games. **Even squares** builds
+the surface from four-sided faces, for Blender and other editors. Color moves over, fine shape is kept as a normal
+map in OBJ and GLB, and the model as built can always be brought back.
 
 Click a picture to see it large, and use the left and right keys to go through the set. The tick on
 each one leaves it out.
 
-**Basic** shows that and nothing more. **Advanced** adds crop, scene options, the graphics card and
+**Basic** shows that and nothing more. **Advanced** adds crop, scene options, your own clean-up, the graphics card and
 every control behind the quality levels.
 
 Outlining by itself and by clicking uses SAM 2. Words need SAM 3, which has
@@ -44,6 +49,16 @@ The cog opens the **settings**: light or dark, the toolbar on the left or the ri
 wrong. It is also kept as `log.txt` in the folder of your scans.
 
 iPhone LiDAR files are read by the [web app](../README.md), not by this one yet.
+
+## How it finds many points
+
+Every picture's depth is measured twice. The second look knows what the other pictures found: depth that they
+confirm counts for more, and flat planes between confirmed spots give plain areas something to start from. At
+Low that finds 18 to 40% more points on the example sets. **Second looks** in the advanced controls sets how often.
+
+Spirula Studio and LichtFeld Studio match every pixel with a trained network, RoMa, instead. Its full version
+rests on models under Meta's own license and wants a large graphics card. Its small open version was tried here
+and found fewer points than this does.
 
 ## How it is fast
 

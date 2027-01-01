@@ -18,7 +18,8 @@ Connect it:
 5. `view_scan`, and look at the picture. Good numbers can still miss a side.
 6. Build higher only if `placed_share` is at least 0.9 **and** the picture is whole. Otherwise the fix is better photos, not a higher level.
 7. Ask the person for one measured length, then `edit_scan` with `length`. **Never guess a size.** Photos carry no scale.
-8. `export_scan`: `.3mf` for printing, `.obj` or `.glb` for color.
+8. `clean_scan` when the person wants fewer triangles, a tidier surface or even squares. See below.
+9. `export_scan`: `.3mf` for printing, `.obj` or `.glb` for color.
 
 To try it out, `list_examples` gives five sets of photos and a video that come with the app. When a
 build fails or looks wrong, `read_log` has every step, its time and what the graphics card said; `of:
@@ -38,6 +39,28 @@ Tell the person: pictures placed, closed or not, size, triangles, time.
 
 `list_controls` has every advanced control with its range and its value at each level; pass
 changes as `controls`. The source of truth is `crates/engine/src/quality.rs`.
+
+For more points, pass `controls: {"again": 2}`: each second look measures every picture once more, with
+what the others found as a guide. Every level has one, Extra has two. Each makes "Measuring depth"
+take clearly longer, so try it at `low` before `high`.
+
+## Cleaning up
+
+`clean_scan` works on a finished scan, in seconds to a minute or two.
+
+| `how` | What it does | Use it for |
+|---|---|---|
+| `tidy` | Drops loose pieces and spikes, closes holes, evens out noise, and leaves out triangles the shape doesn't need | Printing |
+| `light` | The same, with about 50,000 triangles | Web pages, games, AR |
+| `quads` | The same, as about 20,000 even four-sided faces. Only OBJ and PLY keep them four-sided | Blender, sculpting, CAD |
+
+Single values go on top: `pieces` (percent of the largest), `spikes`, `holes`, `smooth` (0 to 10),
+`faces` (`keep`, `fewer`, `triangles`, `quads`) and `count`. Color moves over. When triangles go, the
+finer shape goes into a normal map that OBJ and GLB carry. It always starts from the model as
+built, so trying again loses nothing, and `undo: true` brings that model back. Report `did`, which says
+how far the surface moved, and look with `view_scan`.
+
+On the command line: `roundabout-cli clean ID --how light --count 20000 --out model.glb`.
 
 ## Videos
 

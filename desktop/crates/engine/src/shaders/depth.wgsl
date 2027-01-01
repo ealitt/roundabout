@@ -5,7 +5,8 @@
 // (Xu and Tao 2019), or the mean of the best K photos.
 
 // In front of this go, from gpu/depth.rs: Kept (the kind of number), REACH and STEP of
-// the window, WINDOW (its samples), MAX_SRC (photos compared), ACMH (which way to sweep).
+// the window, WINDOW (its samples), MAX_SRC (photos compared), ACMH (which way to sweep),
+// AGAIN (a second look) with what depth-again.wgsl has for it, or stand-ins.
 
 const PI : f32 = 3.14159265359;
 const HALF_PI : f32 = 1.57079632679;
@@ -51,6 +52,7 @@ const DEPTH_PERTURB_REL : f32 = 0.5;
 @group(0) @binding(4) var<storage, read>       srcs      : array<Src>;
 // hasSeed 1: a depth per pixel, 0 = none, below 0 = leave this pixel out.
 // hasSeed 2: the `state` of the picture half this size (seedW x seedH).
+// hasSeed 3: the `state` of this picture from the look before.
 @group(0) @binding(5) var<storage, read>       seedDepth : array<f32>;
 @group(0) @binding(6) var<storage, read_write> state     : array<vec4<f32>>; // depth, normal
 @group(0) @binding(7) var<storage, read_write> costBuf   : array<f32>;
@@ -201,6 +203,8 @@ fn aggCost(u : u32, v : u32, depth : f32, n : vec3<f32>, beat : f32) -> f32 {
     let c = planeCost(s, u, v, depth, n);
     if (c >= INVALID_THRESH) { continue; }
     var x = c;
+    // In the end only how alike the photos look there counts.
+    if (AGAIN && ctrl.mode != 2u) { x += APART * apart(s, u, v, depth); }
     for (var a = 0u; a < best; a = a + 1u) {
       let y = low[a];
       low[a] = min(x, y);
@@ -428,6 +432,8 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let i = v * params.refW + u;
   // A pixel left out has no depth.
   if (ctrl.mode != 0u && state[i].x <= 0.0) { return; }
+  // Sure already: one sweep of a second look does for it.
+  if (AGAIN && ctrl.mode == 1u && ctrl.iter > 0u && bridged(i).x < 0.0) { return; }
   var seeded = 0.0;
   var seedN = vec3<f32>(0.0);
   if (ctrl.mode == 0u) {
@@ -436,6 +442,11 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
       let k = 4u * (min(v / 2u, params.seedH - 1u) * params.seedW + min(u / 2u, params.seedW - 1u));
       seeded = seedDepth[k];
       seedN = vec3<f32>(seedDepth[k + 1u], seedDepth[k + 2u], seedDepth[k + 3u]);
+      if (seeded <= 0.0) { seeded = -1.0; }
+    }
+    if (params.hasSeed == 3u) {
+      seeded = seedDepth[4u * i];
+      seedN = vec3<f32>(seedDepth[4u * i + 1u], seedDepth[4u * i + 2u], seedDepth[4u * i + 3u]);
       if (seeded <= 0.0) { seeded = -1.0; }
     }
     selView[i] = 0xFFFFFFFFu;
@@ -457,6 +468,13 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     if (dot(seedN, ray) < 0.0) { n0 = seedN; }
     state[i]   = vec4<f32>(d0, n0.x, n0.y, n0.z);
     costBuf[i] = aggCost(u, v, d0, n0, 1e30);
+    if (AGAIN) {
+      let b = bridged(i);
+      if (b.x > params.depthMin && b.x < params.depthMax) {
+        let c = aggCost(u, v, b.x, b.yzw, costBuf[i]);
+        if (c < costBuf[i]) { state[i] = b; costBuf[i] = c; }
+      }
+    }
     return;
   }
 

@@ -1,6 +1,7 @@
 //! What every door shares: which processor or card to use, and one build from start to a
 //! saved scan.
 use anyhow::Result;
+use roundabout_engine::clean::Clean;
 use roundabout_engine::gpu::{cards, Gpu};
 use roundabout_engine::job::Job;
 use roundabout_engine::log;
@@ -67,6 +68,14 @@ pub fn run(r: &Request, job: &Job) -> Result<(Entry, Scan)> {
     let b = built?;
     let e = library::save(&b.scan, &r.name, &r.inputs, &r.settings, &b.sorted)?;
     Ok((e, b.scan))
+}
+/// Cleans a saved scan and keeps the result beside it.
+pub fn clean(id: &str, how: &Clean, job: &Job) -> Result<(Entry, Scan)> {
+    let (_, mut scan) = library::open(id)?;
+    log::note(format!("Clean-up of {id}: {}", serde_json::to_string(how).unwrap_or_default()));
+    let c = roundabout_engine::clean::clean(&scan, how, job).inspect_err(|e| log::note(format!("FAILED: {e:#}")))?;
+    let e = library::keep_clean(id, &mut scan, Some(c))?;
+    Ok((e, scan))
 }
 fn scratch() -> PathBuf {
     data_dir().join("work")

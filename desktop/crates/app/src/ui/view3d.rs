@@ -38,6 +38,8 @@ struct Look {
 struct Drawn {
     corners: wgpu::Buffer,
     index: Option<(wgpu::Buffer, u32)>,
+    /// The edges of its faces.
+    edges: Option<(wgpu::Buffer, u32)>,
     count: u32,
     skin: wgpu::BindGroup,
 }
@@ -53,10 +55,13 @@ pub struct View {
     tri: wgpu::RenderPipeline,
     dot: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
+    edge: wgpu::RenderPipeline,
     look: wgpu::Buffer,
     look_bind: wgpu::BindGroup,
     skin_layout: wgpu::BindGroupLayout,
     white: wgpu::TextureView,
+    /// A picture of directions that changes none.
+    even: wgpu::TextureView,
     target: Option<Target>,
     model: Vec<Drawn>,
     points: Option<Drawn>,
@@ -70,6 +75,8 @@ pub struct View {
     size: f64,
     slide: [f64; 2],
     pub shape_only: bool,
+    /// Show the edges of the faces.
+    pub faces: bool,
     pub turning: bool,
     turn: M3,
     crop: Option<([f32; 3], [f32; 3])>,
@@ -92,31 +99,20 @@ impl Default for Room {
     }
 }
 type Piece = (Vec<Corner>, Vec<[u32; 3]>);
+/// Past this many triangles the edges would only paint the model dark.
+const EDGES: usize = 1_500_000;
 /// A scan in the form the card takes. Made beside the window, since a fine one takes a while.
 pub struct Ready {
     pieces: Vec<Piece>,
     /// The photo color, with smaller and smaller copies so it does not shimmer from afar.
     picture: Option<Vec<RgbaImage>>,
+    bumps: Option<Vec<RgbaImage>>,
+    /// For each piece, its edges; of four-sided faces only the sides.
+    edges: Vec<Vec<[u32; 2]>>,
 }
-
-pub fn ready(s: &Scan, room: Room) -> Ready {
-    let n = normals(&s.solid);
-    let Some(w) = &s.wrapped else {
-        let corner = |i: usize| Corner { pos: s.solid.pos[i], nrm: n[i], col: [s.solid.col[i][0], s.solid.col[i][1], s.solid.col[i][2], 255], uv: [0.0; 2] };
-        return Ready { pieces: cut(s.solid.pos.len(), &s.solid.tri, corner, room.piece), picture: None };
-    };
-    // Corners that lie on a seam share the solid's direction, or the seam would show. Both
-    // have the same triangles in the same order.
-    let mut nrm = vec![[0f32; 3]; w.pos.len()];
-    if w.tri.len() == s.solid.tri.len() {
-        for (a, b) in w.tri.iter().zip(&s.solid.tri) {
-            (0..3).for_each(|k| nrm[a[k] as usize] = n[b[k] as usize]);
-        }
-    } else {
-        nrm = normals(&Mesh { pos: w.pos.clone(), col: vec![], tri: w.tri.clone() });
-    }
-    let (pw, ph) = photos::fit(w.picture.width(), w.picture.height(), room.picture);
-    let mut now = photos::shrink((*w.picture).clone(), pw, ph);
+fn levels(p: &image::RgbImage, most: u32) -> Vec<RgbaImage> {
+    let (pw, ph) = photos::fit(p.width(), p.height(), most);
+    let mut now = photos::shrink(p.clone(), pw, ph);
     let mut levels = vec![];
     for l in 0..pw.max(ph).ilog2().min(6) + 1 {
         if l > 0 {
@@ -126,8 +122,45 @@ pub fn ready(s: &Scan, room: Room) -> Ready {
         let (w, h) = now.dimensions();
         levels.push(RgbaImage::from_raw(w, h, now.as_raw().chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect()).unwrap());
     }
+    levels
+}
+/// Each triangle's own three sides, or for pairs that are one four-sided face, its four.
+fn sides(tri: &[[u32; 3]], quads: bool) -> Vec<[u32; 2]> {
+    let mut out: Vec<[u32; 2]> = if quads {
+        tri.chunks_exact(2).flat_map(|t| [[t[0][0], t[0][1]], [t[0][1], t[0][2]], [t[0][2], t[1][2]], [t[1][2], t[0][0]]]).collect()
+    } else {
+        tri.iter().flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]).collect()
+    };
+    // Once each, though two faces share it.
+    out.iter_mut().for_each(|e| e.sort_unstable());
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+pub fn ready(s: &Scan, room: Room) -> Ready {
+    let (solid, wrapped) = s.shape();
+    let quads = s.cleaned.as_ref().is_some_and(|c| c.done.quads);
+    let edges = |p: &[Piece]| -> Vec<Vec<[u32; 2]>> { if solid.tri.len() > EDGES { vec![] } else { p.iter().map(|p| sides(&p.1, quads && p.1.len() % 2 == 0)).collect() } };
+    let n = normals(solid);
+    let Some(w) = wrapped else {
+        let corner = |i: usize| Corner { pos: solid.pos[i], nrm: n[i], col: [solid.col[i][0], solid.col[i][1], solid.col[i][2], 255], uv: [0.0; 2] };
+        let pieces = cut(solid.pos.len(), &solid.tri, corner, room.piece);
+        return Ready { edges: edges(&pieces), pieces, picture: None, bumps: None };
+    };
+    // Corners that lie on a seam share the solid's direction, or the seam would show. Both
+    // have the same triangles in the same order.
+    let mut nrm = vec![[0f32; 3]; w.pos.len()];
+    if w.tri.len() == solid.tri.len() {
+        for (a, b) in w.tri.iter().zip(&solid.tri) {
+            (0..3).for_each(|k| nrm[a[k] as usize] = n[b[k] as usize]);
+        }
+    } else {
+        nrm = normals(&Mesh { pos: w.pos.clone(), col: vec![], tri: w.tri.clone() });
+    }
     let corner = |i: usize| Corner { pos: w.pos[i], nrm: nrm[i], col: [255; 4], uv: w.uv[i] };
-    Ready { pieces: cut(w.pos.len(), &w.tri, corner, room.piece), picture: Some(levels) }
+    let pieces = cut(w.pos.len(), &w.tri, corner, room.piece);
+    Ready { edges: edges(&pieces), pieces, picture: Some(levels(&w.picture, room.picture)), bumps: w.bumps.as_ref().map(|b| levels(b, room.picture)) }
 }
 /// Cuts a mesh into pieces whose corners and triangles each stay under `most` bytes.
 fn cut(corners: usize, tri: &[[u32; 3]], corner: impl Fn(usize) -> Corner, most: u64) -> Vec<Piece> {
@@ -172,9 +205,10 @@ impl View {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ty, count: None };
         let look_layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[entry(0, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })] });
         let look_bind = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &look_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: look.as_entire_binding() }] });
+        let flat = |binding| entry(binding, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false });
         let skin_layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
-            entries: &[entry(0, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }), entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))],
+            entries: &[flat(0), entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), flat(2)],
         });
         let layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&look_layout), Some(&skin_layout)], ..Default::default() });
         let pipe = |vs: &str, fs: &str, topology, step_mode, blend| {
@@ -196,15 +230,18 @@ impl View {
             })
         };
         use wgpu::{PrimitiveTopology::*, VertexStepMode::*};
-        let white = d.create_texture_with_data(&rs.queue, &wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: FORMAT, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }, Default::default(), &[255; 4]).create_view(&Default::default());
+        let dot = |c: [u8; 4]| d.create_texture_with_data(&rs.queue, &wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: FORMAT, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }, Default::default(), &c).create_view(&Default::default());
+        let (white, even) = (dot([255; 4]), dot([128, 128, 255, 255]));
         View {
             tri: pipe("solid", "shade", TriangleList, Vertex, None),
             dot: pipe("speck", "plain", TriangleStrip, Instance, None),
             line: pipe("thread", "plain", LineList, Vertex, Some(wgpu::BlendState::ALPHA_BLENDING)),
+            edge: pipe("edge", "ink", LineList, Vertex, Some(wgpu::BlendState::ALPHA_BLENDING)),
             look,
             look_bind,
             skin_layout,
             white,
+            even,
             target: None,
             model: vec![],
             points: None,
@@ -216,6 +253,7 @@ impl View {
             size: 1.0,
             slide: [0.0; 2],
             shape_only: false,
+            faces: false,
             turning: false,
             turn: I3,
             crop: None,
@@ -226,17 +264,17 @@ impl View {
         }
     }
 
-    fn skin(&self, view: &wgpu::TextureView) -> wgpu::BindGroup {
+    fn skin(&self, view: &wgpu::TextureView, bumps: &wgpu::TextureView) -> wgpu::BindGroup {
         let s = self.rs.device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::MipmapFilterMode::Linear, anisotropy_clamp: 8, ..Default::default() });
-        self.rs.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.skin_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&s) }] })
+        self.rs.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.skin_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&s) }, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(bumps) }] })
     }
-    fn upload(&self, corners: &[Corner], tri: Option<&[[u32; 3]]>, skin: wgpu::BindGroup) -> Option<Drawn> {
+    fn upload(&self, corners: &[Corner], tri: Option<&[[u32; 3]]>, edges: Option<&[[u32; 2]]>, skin: wgpu::BindGroup) -> Option<Drawn> {
         if corners.is_empty() {
             return None;
         }
         let d = &self.rs.device;
         let make = |bytes: &[u8], usage| d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytes, usage });
-        let made = || Drawn { corners: make(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: tri.map(|t| (make(bytemuck::cast_slice(t), wgpu::BufferUsages::INDEX), t.len() as u32 * 3)), count: corners.len() as u32, skin };
+        let made = || Drawn { corners: make(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: tri.map(|t| (make(bytemuck::cast_slice(t), wgpu::BufferUsages::INDEX), t.len() as u32 * 3)), edges: edges.filter(|e| !e.is_empty()).map(|e| (make(bytemuck::cast_slice(e), wgpu::BufferUsages::INDEX), e.len() as u32 * 2)), count: corners.len() as u32, skin };
         let (out, bad) = caught(d, made);
         if let Some(e) = &bad {
             log::note(format!("3D VIEW: {e}"));
@@ -262,6 +300,10 @@ impl View {
     pub fn redraw(&mut self) {
         self.stale = true;
     }
+    /// Whether the edges of the faces can be shown.
+    pub fn has_edges(&self) -> bool {
+        self.model.iter().any(|m| m.edges.is_some())
+    }
     pub fn empty(&self) -> bool {
         self.model.is_empty() && self.points.is_none()
     }
@@ -278,13 +320,17 @@ impl View {
                 Some(p) => v.picture(p),
                 None => v.white.clone(),
             };
-            r.pieces.iter().map(|(c, t)| v.upload(c, Some(t), v.skin(&skin))).collect::<Vec<_>>()
+            let bumps = match &r.bumps {
+                Some(p) => v.picture(p),
+                None => v.even.clone(),
+            };
+            r.pieces.iter().enumerate().map(|(i, (c, t))| v.upload(c, Some(t), r.edges.get(i).map(|e| &e[..]), v.skin(&skin, &bumps))).collect::<Vec<_>>()
         };
         let (made, bad) = caught(&self.rs.device, || made(self));
         let all = made.len();
         self.model = made.into_iter().flatten().collect();
         let bytes: usize = r.pieces.iter().map(|(c, t)| size_of_val(&c[..]) + size_of_val(&t[..])).sum();
-        log::note(format!("3D view: {} triangles in {all} pieces, {} MB", s.solid.tri.len(), bytes >> 20));
+        log::note(format!("3D view: {} triangles in {all} pieces, {} MB", s.shape().0.tri.len(), bytes >> 20));
         self.missing = self.model.len() < all || bad.is_some() || all == 0;
         if self.missing {
             log::note(format!("3D VIEW: only {} of {all} pieces fit on the graphics card. {}", self.model.len(), bad.unwrap_or_default()));
@@ -325,7 +371,7 @@ impl View {
                 }
             }
         }
-        self.lines = self.upload(&c, None, self.skin(&self.white));
+        self.lines = self.upload(&c, None, None, self.skin(&self.white, &self.even));
     }
     /// Points as they come in during a build, seen upright.
     pub fn show_points(&mut self, s: &Snapshot) {
@@ -350,7 +396,7 @@ impl View {
         self.model.clear();
         self.turn = I3;
         self.crop = None;
-        self.points = self.upload(&c, None, self.skin(&self.white));
+        self.points = self.upload(&c, None, None, self.skin(&self.white, &self.even));
         self.mid = mid.map(|v| v as f64);
         self.size = reach as f64 * 1.2;
         self.lines = None;
@@ -428,6 +474,17 @@ impl View {
                         p.draw(0..4, 0..m.count);
                     } else {
                         p.draw(0..m.count, 0..1);
+                    }
+                }
+            }
+            if self.faces {
+                p.set_pipeline(&self.edge);
+                for m in &self.model {
+                    if let Some((i, n)) = &m.edges {
+                        p.set_bind_group(1, &m.skin, &[]);
+                        p.set_vertex_buffer(0, m.corners.slice(..));
+                        p.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32);
+                        p.draw_indexed(0..*n, 0, 0..1);
                     }
                 }
             }

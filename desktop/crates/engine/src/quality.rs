@@ -37,6 +37,8 @@ pub struct Level {
     pub sweeps: u32,
     pub window: i32,
     pub thorough: bool,
+    /// Second looks, each with what the other photos measured.
+    pub again: u32,
     pub agree: usize,
     pub alike: f32,
     pub thin: usize,
@@ -68,6 +70,7 @@ const BASE: Level = Level {
     sweeps: 3,
     window: 3,
     thorough: false,
+    again: 1,
     agree: 2,
     alike: 0.1,
     thin: 1,
@@ -86,7 +89,7 @@ pub const LEVELS: [Level; 5] = [
     Level { id: "low", label: "Low", summary: "A quick, simple model.", frames: 110, maps: 44, side: 1600, points: 5000, depth_side: 560, sources: 5, mesh: 7, paint: Paint::Picture(2048), ..BASE },
     Level { id: "medium", label: "Medium", summary: "The everyday choice for prints and class work.", frames: 140, maps: 64, side: 2400, points: 8000, depth_side: 800, sources: 7, sweeps: 4, thorough: true, mesh: 8, paint: Paint::Picture(4096), ..BASE },
     Level { id: "high", label: "High", summary: "Fine detail. Needs sharp photos.", frames: 200, maps: 110, side: 3200, points: 12000, depth_side: 1280, sources: 8, sweeps: 5, thorough: true, mesh: 9, paint: Paint::Picture(8192), ..BASE },
-    Level { id: "extra", label: "Extra high", summary: "Everything your photos hold. Slow and heavy.", frames: 320, maps: 180, side: 4800, points: 20000, depth_side: 2000, sources: 10, sweeps: 5, thorough: true, mesh: 10, paint: Paint::Picture(8192), ..BASE },
+    Level { id: "extra", label: "Extra high", summary: "Everything your photos hold. Slow and heavy.", frames: 320, maps: 180, side: 4800, points: 20000, depth_side: 2000, sources: 10, sweeps: 5, thorough: true, again: 2, mesh: 10, paint: Paint::Picture(8192), ..BASE },
 ];
 
 pub enum Kind {
@@ -133,6 +136,7 @@ pub const LEVERS: &[Lever] = &[
     Lever { id: "sweeps", group: DEPTH, label: "Rounds of refining", about: "More sharpens depth, less each time.", kind: number(1.0, 10.0, 1.0, ""), get: |l| json!(l.sweeps), set: |l, v| l.sweeps = n(v) as u32 },
     Lever { id: "window", group: DEPTH, label: "Patch size", about: "Larger steadies plain areas and rounds off edges.", kind: number(2.0, 5.0, 1.0, ""), get: |l| json!(l.window), set: |l, v| l.window = n(v) as i32 },
     Lever { id: "thorough", group: DEPTH, label: "Thorough comparison", about: "Weighs the photos for every pixel. Only on a graphics card.", kind: Kind::Toggle, get: |l| json!(l.thorough), set: |l, v| l.thorough = v.as_bool().unwrap_or(l.thorough) },
+    Lever { id: "again", group: DEPTH, label: "Second looks", about: "Each measures again with what the other photos found. Many more points on plain areas, fewer stray ones, more time. 0 is off.", kind: number(0.0, 3.0, 1.0, ""), get: |l| json!(l.again), set: |l, v| l.again = n(v) as u32 },
     Lever { id: "agree", group: DEPTH, label: "Photos that must agree", about: "Lower keeps more points and more noise. Higher keeps only sure ones.", kind: number(1.0, 6.0, 1.0, ""), get: |l| json!(l.agree), set: |l, v| l.agree = n(v) as usize },
     Lever { id: "alike", group: DEPTH, label: "How alike they must look", about: "Lower keeps plain and shiny areas. Higher drops doubtful ones.", kind: number(0.0, 80.0, 5.0, "%"), get: |l| json!((l.alike * 100.0).round()), set: |l, v| l.alike = n(v) as f32 / 100.0 },
     Lever { id: "thin", group: DEPTH, label: "Use every nth depth pixel", about: "1 uses all. Higher needs much less memory.", kind: number(1.0, 4.0, 1.0, ""), get: |l| json!(l.thin), set: |l, v| l.thin = n(v) as usize },

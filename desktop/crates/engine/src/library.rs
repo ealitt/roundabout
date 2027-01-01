@@ -1,5 +1,6 @@
 //! Finished scans on this computer: one folder each, so that a person can find, copy or
 //! delete them without the app too.
+use crate::clean::{Cleaned, Done};
 use crate::model::{Edits, Eye, Facts, Scan};
 use crate::models::data_dir;
 use crate::paint::Wrapped;
@@ -23,6 +24,9 @@ pub struct Entry {
     pub facts: Facts,
     pub edits: Edits,
     pub eyes: Vec<Eye>,
+    /// What a clean-up did, if there was one.
+    #[serde(default)]
+    pub cleaned: Option<Done>,
 }
 
 pub fn folder() -> PathBuf {
@@ -56,31 +60,64 @@ fn write(e: &Entry) -> Result<()> {
 pub fn save(scan: &Scan, name: &str, inputs: &[Input], settings: &Settings, sorted: &Sorted) -> Result<Entry> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let id = format!("{:x}-{:03x}", now.as_secs(), now.subsec_millis());
-    let e = Entry { id, name: name.into(), made: now.as_secs(), inputs: inputs.into(), settings: settings.clone(), sorted: sorted.clone(), facts: scan.facts.clone(), edits: scan.edits, eyes: scan.eyes.clone() };
+    let e = Entry { id, name: name.into(), made: now.as_secs(), inputs: inputs.into(), settings: settings.clone(), sorted: sorted.clone(), facts: scan.facts.clone(), edits: scan.edits, eyes: scan.eyes.clone(), cleaned: None };
     let d = path_of(&e.id)?;
     std::fs::create_dir_all(&d)?;
-    crate::export::write(&d.join("model.bin"), &pack(scan))?;
+    crate::export::write(&d.join("model.bin"), &pack(&scan.solid, scan.wrapped.as_ref()))?;
     if let Some(w) = &scan.wrapped {
         crate::export::write(&d.join("color.jpg"), &crate::export::jpeg(&w.picture)?)?;
     }
-    let img = picture::render(&scan.finished(true), 25.0, 20.0, 256, Look::Color);
-    crate::export::write(&d.join("picture.jpg"), &crate::export::jpeg(&img)?)?;
+    cover(scan, &e.id)?;
     // Last, so that a folder with this file in it is whole.
     write(&e)?;
     Ok(e)
+}
+fn cover(scan: &Scan, id: &str) -> Result<()> {
+    let img = picture::render(&scan.finished(true), 25.0, 20.0, 256, Look::Color);
+    crate::export::write(&path_of(id)?.join("picture.jpg"), &crate::export::jpeg(&img)?)
+}
+/// Keeps a clean-up beside the model as built, or takes it back.
+pub fn keep_clean(id: &str, scan: &mut Scan, c: Option<Cleaned>) -> Result<Entry> {
+    let mut e = read(id)?;
+    let d = path_of(id)?;
+    if let Some(c) = &c {
+        crate::export::write(&d.join("clean.bin"), &pack(&c.solid, c.wrapped.as_ref()))?;
+        if let Some(w) = &c.wrapped {
+            crate::export::write(&d.join("clean-color.jpg"), &crate::export::jpeg(&w.picture)?)?;
+            if let Some(b) = &w.bumps {
+                crate::export::write(&d.join("clean-bumps.png"), &crate::export::png(b)?)?;
+            }
+        }
+    }
+    e.cleaned = c.as_ref().map(|c| c.done.clone());
+    write(&e)?;
+    if c.is_none() {
+        for f in ["clean.bin", "clean-color.jpg", "clean-bumps.png"] {
+            let _ = std::fs::remove_file(d.join(f));
+        }
+    }
+    scan.cleaned = c;
+    cover(scan, id)?;
+    Ok(e)
+}
+fn picture_at(p: &std::path::Path) -> Result<std::sync::Arc<image::RgbImage>> {
+    Ok(std::sync::Arc::new(image::ImageReader::open(p)?.decode()?.into_rgb8()))
 }
 pub fn open(id: &str) -> Result<(Entry, Scan)> {
     let e = read(id)?;
     let d = path_of(id)?;
     let (solid, wrapped) = unpack(&std::fs::read(d.join("model.bin"))?).context("The saved model is damaged")?;
-    let wrapped = match wrapped {
-        Some((pos, uv, tri)) => {
-            let img = image::ImageReader::open(d.join("color.jpg"))?;
-            Some(Wrapped { pos, uv, tri, picture: std::sync::Arc::new(img.decode()?.into_rgb8()) })
+    let wrapped = wrapped.map(|(pos, uv, tri)| Ok::<_, anyhow::Error>(Wrapped { pos, uv, tri, picture: picture_at(&d.join("color.jpg"))?, bumps: None })).transpose()?;
+    let cleaned = match &e.cleaned {
+        Some(done) => {
+            let (solid, w) = unpack(&std::fs::read(d.join("clean.bin"))?).context("The saved clean-up is damaged")?;
+            let bumps = d.join("clean-bumps.png");
+            let wrapped = w.map(|(pos, uv, tri)| Ok::<_, anyhow::Error>(Wrapped { pos, uv, tri, picture: picture_at(&d.join("clean-color.jpg"))?, bumps: bumps.exists().then(|| picture_at(&bumps)).transpose()? })).transpose()?;
+            Some(Cleaned { solid, wrapped, done: done.clone() })
         }
         None => None,
     };
-    let scan = Scan { solid, wrapped, eyes: e.eyes.clone(), facts: e.facts.clone(), edits: e.edits };
+    let scan = Scan { solid, wrapped, cleaned, eyes: e.eyes.clone(), facts: e.facts.clone(), edits: e.edits };
     Ok((e, scan))
 }
 pub fn change(id: &str, name: Option<&str>, edits: Option<Edits>) -> Result<Entry> {
@@ -113,16 +150,16 @@ pub fn size() -> u64 {
 }
 
 const MARK: &[u8; 8] = b"RNDABT01";
-fn pack(s: &Scan) -> Vec<u8> {
+fn pack(m: &Mesh, w: Option<&Wrapped>) -> Vec<u8> {
     let mut o = MARK.to_vec();
     let mut put = |b: &[u8]| {
         o.extend((b.len() as u64).to_le_bytes());
         o.extend(b);
     };
-    put(bytemuck::cast_slice(&s.solid.pos));
-    put(bytemuck::cast_slice(&s.solid.col));
-    put(bytemuck::cast_slice(&s.solid.tri));
-    if let Some(w) = &s.wrapped {
+    put(bytemuck::cast_slice(&m.pos));
+    put(bytemuck::cast_slice(&m.col));
+    put(bytemuck::cast_slice(&m.tri));
+    if let Some(w) = w {
         put(bytemuck::cast_slice(&w.pos));
         put(bytemuck::cast_slice(&w.uv));
         put(bytemuck::cast_slice(&w.tri));
@@ -175,7 +212,20 @@ mod tests {
         change(&e.id, Some(" My ball "), Some(x)).unwrap();
         let (e2, s2) = open(&e.id).unwrap();
         assert_eq!((e2.name.as_str(), s2.edits.mm_per_unit), ("My ball", Some(2.0)));
-        assert_eq!((s2.solid.pos, s2.solid.tri, s2.wrapped.unwrap().uv), (s.solid.pos.clone(), s.solid.tri.clone(), s.wrapped.as_ref().unwrap().uv.clone()));
+        assert_eq!((s2.solid.pos.clone(), s2.solid.tri.clone(), s2.wrapped.as_ref().unwrap().uv.clone()), (s.solid.pos.clone(), s.solid.tri.clone(), s.wrapped.as_ref().unwrap().uv.clone()));
+        // A clean-up sits beside the model and can be taken back.
+        let job = crate::job::Job::new(|_| ());
+        let how = crate::clean::Clean { faces: crate::clean::Faces::Triangles, count: 800, ..Default::default() };
+        let c = crate::clean::clean(&s2, &how, &job).unwrap();
+        let mut s2 = s2;
+        keep_clean(&e.id, &mut s2, Some(c)).unwrap();
+        let (e3, s3) = open(&e.id).unwrap();
+        assert_eq!(e3.cleaned.as_ref().unwrap().after, s3.shape().0.tri.len());
+        assert!(s3.shape().0.tri.len() <= 800 && s3.shape().1.unwrap().bumps.is_some() && s3.solid.tri.len() == s.solid.tri.len());
+        let mut s3 = s3;
+        assert!(keep_clean(&e.id, &mut s3, None).unwrap().cleaned.is_none());
+        let (_, s2) = open(&e.id).unwrap();
+        assert!(s2.cleaned.is_none() && !path_of(&e.id).unwrap().join("clean.bin").exists());
         assert!(size() > 1000 && delete("../etc").is_err() && open("nope").is_err());
         assert_eq!(clear().unwrap(), 1);
         assert!(list().is_empty() && dir.exists());

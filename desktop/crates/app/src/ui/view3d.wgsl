@@ -10,6 +10,8 @@ struct Look {
 @group(0) @binding(0) var<uniform> look: Look;
 @group(1) @binding(0) var skin: texture_2d<f32>;
 @group(1) @binding(1) var how: sampler;
+// Directions finer than the surface, as the clean-up keeps them; one flat dot otherwise.
+@group(1) @binding(2) var bumps: texture_2d<f32>;
 
 struct In {
     @location(0) pos: vec3<f32>,
@@ -40,7 +42,24 @@ struct Out {
     if (any(o.here < look.lo.xyz) || any(o.here > look.hi.xyz)) {
         discard;
     }
-    let l = max(dot(normalize(o.nrm), look.light.xyz), 0.0);
+    let fine = textureSample(bumps, how, o.uv).xyz * 2.0 - 1.0;
+    // Which way the picture runs across the surface here.
+    let ax = dpdx(o.here); let ay = dpdy(o.here);
+    let ux = dpdx(o.uv); let uy = dpdy(o.uv);
+    var n = normalize(o.nrm);
+    let turn = ux.x * uy.y - uy.x * ux.y;
+    if (look.page.w < 0.5 && turn != 0.0 && dot(fine.xy, fine.xy) > 0.0002) {
+        let along = (ax * uy.y - ay * ux.y) * sign(turn);
+        let down = (ay * ux.x - ax * uy.x) * sign(turn);
+        let t = along - n * dot(n, along);
+        if (dot(t, t) > 0.0) {
+            let r = normalize(t);
+            var u = cross(n, r);
+            if (dot(u, down) > 0.0) { u = -u; }
+            n = normalize(r * fine.x + u * fine.y + n * fine.z);
+        }
+    }
+    let l = max(dot(n, look.light.xyz), 0.0);
     // The inside shows only where the crop box cuts: a flat, plain color, as the cap will be.
     if (!front) {
         return vec4(vec3(0.62, 0.66, 0.65), 1.0);
@@ -68,6 +87,22 @@ struct Out {
     o.col = vec4(look.ground.rgb, look.ground.a * v.col.a);
     o.here = v.pos;
     return o;
+}
+// The edges of the faces, drawn a hair in front of them.
+@vertex fn edge(v: In) -> Out {
+    var o: Out;
+    let p = (look.turn * vec4(v.pos, 1.0)).xyz;
+    o.at = look.all * vec4(p, 1.0);
+    o.at.z -= 0.0002 * o.at.w;
+    o.nrm = (look.turn * vec4(v.nrm, 0.0)).xyz;
+    o.here = p;
+    return o;
+}
+@fragment fn ink(o: Out) -> @location(0) vec4<f32> {
+    if (any(o.here < look.lo.xyz) || any(o.here > look.hi.xyz)) {
+        discard;
+    }
+    return vec4(0.05, 0.16, 0.14, 0.3);
 }
 @fragment fn plain(o: Out) -> @location(0) vec4<f32> {
     return o.col;

@@ -5,6 +5,7 @@
 //! weighted by likeness, and the photos that see the pixel best. On the graphics card it
 //! runs in `shaders/depth.wgsl`; the version here is for the processor, eight samples at a
 //! time.
+use crate::confirm;
 use crate::gpu::{self, Gpu};
 use crate::job::{trouble, Job};
 use crate::math::*;
@@ -25,6 +26,8 @@ pub struct Plan {
     pub step: i32,
     /// Weigh every neighbor for every pixel (graphics card only).
     pub thorough: bool,
+    /// Second looks: each measures again with what the other photos say about the same place.
+    pub again: u32,
 }
 impl Plan {
     pub fn best_k(&self, sources: usize) -> usize {
@@ -164,7 +167,26 @@ const VAR_FLOOR: f32 = 1e-4;
 type P3 = [f32; 3];
 const OUTSIDE: P3 = [0.0; 3];
 
+/// What a second look at a photo starts from.
+pub struct Again<'a> {
+    /// The depth of this photo's sources as measured before, in the order of the task, and
+    /// how wide each is.
+    pub there: Vec<(&'a Map, usize)>,
+    /// This photo's own planes, and the ones that bridge its sure points (none: `OUTSIDE`).
+    pub own: Vec<P3>,
+    pub bridge: Vec<P3>,
+}
+/// Sweeps of a second look, and how far its first ones reach.
+pub const AGAIN: (u32, f32) = (2, 0.1);
+/// What a pixel of difference between two photos' depths costs, and where it stops counting.
+const APART: f32 = 0.2;
+const MOST_APART: f32 = 3.0;
+
 struct Src<'a> {
+    /// Depth there, and the way there and back, for a second look.
+    depth: &'a [f32],
+    go: ([f32; 9], P3),
+    back: ([f32; 9], P3),
     gray: &'a [u8],
     w: usize,
     a: [f32; 9],
@@ -246,6 +268,7 @@ struct Scene<'a> {
     best_k: usize,
     off: Offsets,
     color: [f32; 256],
+    again: bool,
 }
 impl Scene<'_> {
     #[inline(always)]
@@ -353,6 +376,30 @@ impl Scene<'_> {
         1.0 - (sum(cov) / (win.var * var).sqrt()).clamp(-1.0, 1.0)
     }
 
+    /// How far off this pixel comes back, in pixels, after going to the other photo's surface
+    /// through its own.
+    #[inline(always)]
+    fn apart(&self, s: &Src, u: f32, v: f32, iz: f32) -> f32 {
+        let go = |m: &([f32; 9], P3), x: f32, y: f32, d: f32| -> P3 { std::array::from_fn(|r| (m.0[r * 3] * x + m.0[r * 3 + 1] * y + m.0[r * 3 + 2]) * d + m.1[r]) };
+        let c = go(&s.go, u, v, 1.0 / iz);
+        if c[2] <= 1e-6 {
+            return MOST_APART;
+        }
+        let (x, y) = ((c[0] / c[2] + 0.5).floor(), (c[1] / c[2] + 0.5).floor());
+        if !(x >= 0.0 && y >= 0.0 && x < s.w as f32 && y * (s.w as f32) + x < s.depth.len() as f32) {
+            return MOST_APART;
+        }
+        let d = s.depth[y as usize * s.w + x as usize].abs();
+        if d == 0.0 {
+            return MOST_APART;
+        }
+        let b = go(&s.back, x, y, d);
+        if b[2] <= 1e-6 {
+            return MOST_APART;
+        }
+        ((b[0] / b[2] - u).hypot(b[1] / b[2] - v)).min(MOST_APART)
+    }
+
     /// The mean of the best K photos; stops early once the plane can't score below `beat`.
     #[inline(always)]
     fn cost(&self, win: &Window, u: usize, v: usize, m: &P3, beat: f32) -> f32 {
@@ -371,9 +418,12 @@ impl Scene<'_> {
                     return 2.0;
                 }
             }
-            let c = self.photo_cost(s, win, u as f32, v as f32, &q);
+            let mut c = self.photo_cost(s, win, u as f32, v as f32, &q);
             if c >= INVALID {
                 continue;
+            }
+            if self.again {
+                c += APART * self.apart(s, u as f32, v as f32, q[0] * u as f32 + q[1] * v as f32 + q[2]);
             }
             let mut p = kept.min(self.best_k - 1);
             if kept == self.best_k && c >= low[p] {
@@ -391,7 +441,7 @@ impl Scene<'_> {
 }
 
 #[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl+avx512dq+avx2+fma", "x86_64+avx2+fma", "aarch64+neon"))]
-fn sweep(sc: &Scene, planes: &mut [P3], costs: &mut [f32], seed: Option<&[f32]>, range: [f32; 2], sweeps: u32, start: f32) {
+fn sweep(sc: &Scene, planes: &mut [P3], costs: &mut [f32], seed: Option<&[f32]>, leave: Option<&[P3]>, range: [f32; 2], sweeps: u32, start: f32) {
     let (w, h) = (sc.w, sc.h);
     let [lo, hi] = range;
     let ray = |u: usize, v: usize| -> P3 { [(u as f32 - sc.k[1]) / sc.k[0], (v as f32 - sc.k[2]) / sc.k[0], 1.0] };
@@ -422,7 +472,7 @@ fn sweep(sc: &Scene, planes: &mut [P3], costs: &mut [f32], seed: Option<&[f32]>,
             for v in 0..h {
                 for u in ((v + parity) & 1..w).step_by(2) {
                     let i = v * w + u;
-                    if planes[i] == OUTSIDE {
+                    if planes[i] == OUTSIDE || (it > 0 && leave.is_some_and(|l| l[i] == confirm::SURE)) {
                         continue;
                     }
                     sc.window(u, v, &mut win);
@@ -478,7 +528,28 @@ fn sweep(sc: &Scene, planes: &mut [P3], costs: &mut [f32], seed: Option<&[f32]>,
     }
 }
 
-fn on_processor(levels: &[Vec<Flat>], task: &Task, plan: &Plan, job: &Job) -> Result<Raw> {
+/// Starts every pixel from the better of its own plane and the one that bridges the sure
+/// points around it, and sweeps from there. → the plain cost, without the other photos' say
+#[allow(clippy::too_many_arguments)]
+fn look_again(sc: &Scene, own: &[P3], bridge: &[P3], planes: &mut [P3], costs: &mut [f32], range: [f32; 2], sweeps: u32, start: f32) {
+    let mut win = Window { w: [0.0; MOST], wr: [0.0; MOST], var: 0.0, mid: 0.0 };
+    for v in 0..sc.h {
+        for u in 0..sc.w {
+            let i = v * sc.w + u;
+            planes[i] = own[i];
+            if bridge[i] != OUTSIDE && bridge[i] != confirm::SURE && own[i] != OUTSIDE {
+                sc.window(u, v, &mut win);
+                let c = sc.cost(&win, u, v, &own[i], f32::INFINITY);
+                if sc.cost(&win, u, v, &bridge[i], c) < c {
+                    planes[i] = bridge[i];
+                }
+            }
+        }
+    }
+    sweep(sc, planes, costs, None, Some(bridge), range, sweeps, start);
+}
+
+fn on_processor(levels: &[Vec<Flat>], task: &Task, plan: &Plan, again: Option<&Again>, job: &Job) -> Result<Raw> {
     let mut off = Offsets { n: 0, groups: 0, dx: [0.0; MOST], dy: [0.0; MOST], spatial: [0.0; MOST] };
     let r = plan.radius / plan.step * plan.step;
     for y in (-r..=r).step_by(plan.step as usize) {
@@ -490,12 +561,12 @@ fn on_processor(levels: &[Vec<Flat>], task: &Task, plan: &Plan, job: &Job) -> Re
         }
     }
     off.groups = off.n.div_ceil(L);
-    let mut sc = Scene { gray: &[], w: 0, h: 0, k: [0.0; 3], srcs: vec![], best_k: plan.best_k(task.sources.len()), off, color: std::array::from_fn(|i| (-((i * i) as f32) * 0.5 / 625.0).exp()) };
+    let mut sc = Scene { gray: &[], w: 0, h: 0, k: [0.0; 3], srcs: vec![], best_k: plan.best_k(task.sources.len()), off, color: std::array::from_fn(|i| (-((i * i) as f32) * 0.5 / 625.0).exp()), again: again.is_some() };
     let mut planes: Vec<P3> = vec![];
     let mut costs: Vec<f32> = vec![];
     let mut start = 1.0;
     let last = levels.len() - 1;
-    for (li, photos) in levels.iter().enumerate() {
+    for (li, photos) in levels.iter().enumerate().skip(if again.is_some() { last } else { 0 }) {
         job.check()?;
         let f = &photos[task.photo];
         let (pw, ph) = (sc.w, sc.h);
@@ -503,9 +574,16 @@ fn on_processor(levels: &[Vec<Flat>], task: &Task, plan: &Plan, job: &Job) -> Re
         sc.srcs = task
             .sources
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(k, s)| {
                 let p = &photos[*s];
                 let (r, t) = relative(&f.pose, &p.pose);
+                let way = |a: &Flat, b: &Flat| -> ([f32; 9], P3) {
+                    let (r, t) = relative(&a.pose, &b.pose);
+                    let k = |row: usize, c: usize| match row { 0 => b.f * r[0][c] + b.cx * r[2][c], 1 => b.f * r[1][c] + b.cy * r[2][c], _ => r[2][c] };
+                    let m = std::array::from_fn(|i| { let row = i / 3; match i % 3 { 0 => k(row, 0) / a.f, 1 => k(row, 1) / a.f, _ => k(row, 2) - (k(row, 0) * a.cx + k(row, 1) * a.cy) / a.f } });
+                    (m, [b.f * t[0] + b.cx * t[2], b.f * t[1] + b.cy * t[2], t[2]])
+                };
                 let row = |k: usize, c: usize| match k {
                     0 => p.f * r[0][c] + p.cx * r[2][c],
                     1 => p.f * r[1][c] + p.cy * r[2][c],
@@ -517,16 +595,18 @@ fn on_processor(levels: &[Vec<Flat>], task: &Task, plan: &Plan, job: &Job) -> Re
                     a[k * 3 + 1] = row(k, 1) / f.f;
                     a[k * 3 + 2] = row(k, 2) - (row(k, 0) * f.cx + row(k, 1) * f.cy) / f.f;
                 }
-                Src { gray: &p.gray, w: p.w, a, b: [p.f * t[0] + p.cx * t[2], p.f * t[1] + p.cy * t[2], t[2]], max_x: (p.w - 1) as f32 - 0.004, max_y: (p.h - 1) as f32 - 0.004 }
+                Src { depth: again.map_or(&[], |g| &g.there[k].0.depth), go: way(f, p), back: way(p, f), gray: &p.gray, w: p.w, a, b: [p.f * t[0] + p.cx * t[2], p.f * t[1] + p.cy * t[2], t[2]], max_x: (p.w - 1) as f32 - 0.004, max_y: (p.h - 1) as f32 - 0.004 }
             })
             .collect();
         let n = f.w * f.h;
         let sweeps = plan.sweeps + (last - li) as u32;
         let mut next = vec![OUTSIDE; n];
         costs = vec![2.0; n];
-        if li == 0 {
+        if let Some(g) = again {
+            look_again(&sc, &g.own, &g.bridge, &mut next, &mut costs, task.range, AGAIN.0, AGAIN.1);
+        } else if li == 0 {
             let seed = task.seed(f);
-            sweep(&sc, &mut next, &mut costs, Some(&seed), task.range, sweeps, start);
+            sweep(&sc, &mut next, &mut costs, Some(&seed), None, task.range, sweeps, start);
         } else {
             // The coarse picture's planes, as they are: m is the same at any size.
             for y in 0..f.h {
@@ -534,9 +614,20 @@ fn on_processor(levels: &[Vec<Flat>], task: &Task, plan: &Plan, job: &Job) -> Re
                     next[y * f.w + x] = planes[(y / 2).min(ph - 1) * pw + (x / 2).min(pw - 1)];
                 }
             }
-            sweep(&sc, &mut next, &mut costs, None, task.range, sweeps, start);
+            sweep(&sc, &mut next, &mut costs, None, None, task.range, sweeps, start);
         }
         planes = next;
+        if again.is_some() {
+            // What counts in the end is how alike the photos look there.
+            sc.again = false;
+            let mut win = Window { w: [0.0; MOST], wr: [0.0; MOST], var: 0.0, mid: 0.0 };
+            for i in 0..n {
+                if planes[i] != OUTSIDE {
+                    sc.window(i % sc.w, i / sc.w, &mut win);
+                    costs[i] = sc.cost(&win, i % sc.w, i / sc.w, &planes[i], f32::INFINITY);
+                }
+            }
+        }
         start = (2.0 * start * 0.5f32.powi(sweeps as i32 - 1)).min(1.0);
     }
     let f = &levels[last][task.photo];
@@ -572,13 +663,15 @@ pub fn measure(photos: Vec<Flat>, tasks: &[Task], plan: Plan, worst: f32, gpu: O
     let mut levels = pyramid(photos);
     let n = levels[0].len();
     let done = AtomicUsize::new(0);
+    let rounds = 1 + plan.again as usize;
+    // Depth below 0: measured, but not sure.
     let pack = |t: &Task, r: Raw| -> Map {
         let k = done.fetch_add(1, Ordering::Relaxed) + 1;
-        job.progress("depth", k as f64 / tasks.len() as f64, format!("{k} of {} photos", tasks.len()));
+        job.progress("depth", k as f64 / (tasks.len() * rounds) as f64, format!("{} of {} photos{}", (k - 1) % tasks.len() + 1, tasks.len(), if k > tasks.len() { ", second look" } else { "" }));
         let [lo, hi] = t.range;
         // At the very end of the range means: somewhere past it.
         let ok = |i: usize| r.cost[i] <= worst && r.depth[i] > lo * 1.0005 && r.depth[i] < hi * 0.9995;
-        Map { depth: (0..r.depth.len()).map(|i| if ok(i) { r.depth[i] } else { 0.0 }).collect(), normal: r.normal.iter().map(|n| n.map(|v| (v * 127.0) as i8)).collect() }
+        Map { depth: (0..r.depth.len()).map(|i| if ok(i) { r.depth[i] } else { -r.depth[i] }).collect(), normal: r.normal.iter().map(|n| n.map(|v| (v * 127.0) as i8)).collect() }
     };
     let failed = AtomicBool::new(false);
     let stack = gpu.filter(|g| g.alive()).and_then(|g| match gpu::depth::Stack::new(g, &levels) {
@@ -589,36 +682,63 @@ pub fn measure(photos: Vec<Flat>, tasks: &[Task], plan: Plan, worst: f32, gpu: O
         }
     });
     let own = Plan { thorough: false, ..plan };
-    let made: Vec<(usize, Map)> = tasks
-        .par_iter()
-        .with_max_len(1)
-        .map(|t| {
-            job.check()?;
-            if let Some(s) = stack.as_ref().filter(|_| !failed.load(Ordering::Relaxed)) {
-                match s.measure(&levels, t, &plan) {
-                    Ok(r) => return Ok((t.photo, pack(t, r))),
-                    Err(e) => {
-                        if !failed.swap(true, Ordering::Relaxed) {
-                            job.log(format!("The processor measures the rest: {e}"));
+    let near = confirm::neighbors(tasks, n);
+    let mut out: Vec<Option<Map>> = (0..n).map(|_| None).collect();
+    for round in 0..rounds {
+        let photos = levels.last().unwrap();
+        let sure = |i: usize| confirm::confirmed(&out, photos, i, &near[i], 2.min(near[i].len().max(1)));
+        if plan.again > 0 {
+            report(round, &out, tasks, &sure, job);
+        }
+        let made: Vec<(usize, Map)> = tasks
+            .par_iter()
+            .with_max_len(1)
+            .map(|t| {
+                job.check()?;
+                let again = out[t.photo].as_ref().filter(|_| round > 0 && t.sources.iter().all(|s| out[*s].is_some())).map(|m| {
+                    let f = &photos[t.photo];
+                    let own = (0..m.depth.len()).map(|i| { let n = m.normal[i].map(|v| v as f32); let r = f.ray((i % f.w) as f32, (i / f.w) as f32); if m.depth[i] == 0.0 { OUTSIDE } else { plane(&n, &r, m.depth[i].abs()).unwrap_or(OUTSIDE) } }).collect();
+                    Again { there: t.sources.iter().filter_map(|s| Some((out[*s].as_ref()?, photos[*s].w))).collect(), own, bridge: confirm::bridge(f, &m.depth, &sure(t.photo)) }
+                });
+                if let Some(s) = stack.as_ref().filter(|_| !failed.load(Ordering::Relaxed)) {
+                    match s.measure(&levels, t, &plan, again.as_ref()) {
+                        Ok(r) => return Ok((t.photo, pack(t, r))),
+                        Err(e) => {
+                            if !failed.swap(true, Ordering::Relaxed) {
+                                job.log(format!("The processor measures the rest: {e}"));
+                            }
                         }
                     }
                 }
-            }
-            Ok((t.photo, pack(t, on_processor(&levels, t, &own, job)?)))
-        })
-        .collect::<Result<_>>()?;
+                Ok((t.photo, pack(t, on_processor(&levels, t, &own, again.as_ref(), job)?)))
+            })
+            .collect::<Result<_>>()?;
+        for (i, m) in made {
+            out[i] = Some(m);
+        }
+    }
+    if plan.again > 0 {
+        let photos = levels.last().unwrap();
+        report(rounds, &out, tasks, &|i| confirm::confirmed(&out, photos, i, &near[i], 2.min(near[i].len().max(1))), job);
+    }
     drop(stack);
     if let Some(g) = gpu {
         g.tidy();
     }
-    let mut out: Vec<Option<Map>> = (0..n).map(|_| None).collect();
-    for (i, m) in made {
-        out[i] = Some(m);
-    }
+    out.par_iter_mut().flatten().for_each(|m| m.depth.iter_mut().for_each(|d| *d = d.max(0.0)));
     if out.iter().flatten().next().is_none() {
         return Err(trouble("no-depth", ""));
     }
     Ok((out, levels.pop().unwrap()))
+}
+
+/// How much the photos confirm of each other.
+fn report(round: usize, out: &[Option<Map>], tasks: &[Task], sure: &(dyn Fn(usize) -> Vec<bool> + Sync), job: &Job) {
+    if round == 0 {
+        return;
+    }
+    let (yes, all) = tasks.par_iter().map(|t| (sure(t.photo).iter().filter(|v| **v).count(), out[t.photo].as_ref().map_or(0, |m| m.depth.iter().filter(|d| **d != 0.0).count()))).reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    job.log(format!("Look {round}: other photos confirm {:.1}% of the depth", 100.0 * yes as f64 / all.max(1) as f64));
 }
 
 #[cfg(test)]
@@ -629,7 +749,11 @@ pub(crate) mod tests {
     use image::RgbImage;
 
     /// Five photos of a patterned ball in front of a patterned wall.
+    /// `strong`: how much the pattern stands out, 1 = plenty. Each photo has noise of its own.
     pub fn ball_scene() -> (Vec<Flat>, Vec<Cam>, Model, impl Fn(usize, usize, usize) -> Option<f64>) {
+        ball_scene_of(1.0, 0.0)
+    }
+    pub fn ball_scene_of(strong: f64, noise: f64) -> (Vec<Flat>, Vec<Cam>, Model, impl Fn(usize, usize, usize) -> Option<f64>) {
         let (w, h, f) = (240usize, 180usize, 260.0);
         let cams: Vec<Cam> = (0..5)
             .map(|i| {
@@ -655,13 +779,15 @@ pub(crate) mod tests {
             for (k, s) in [(3.1, 1.0), (7.3, 0.8), (13.7, 0.6), (23.0, 0.4)] {
                 v += s * ((p[0] * k + 1.3 * (p[1] * k * 0.7).sin()).sin() * (p[1] * k * 1.1 + p[2] * k * 0.9).cos());
             }
-            (128.0 + 60.0 * v).clamp(0.0, 255.0) as u8
+            128.0 + 60.0 * strong * v
         };
+        let mut dice = Dice::new(7, 0, 0);
         let flats = cams
             .iter()
             .map(|c| {
                 let img = RgbImage::from_fn(w as u32, h as u32, |x, y| {
-                    let v = paint(&hit(c, x as f64, y as f64).1);
+                    let v = paint(&hit(c, x as f64, y as f64).1) + noise * (dice.f() + dice.f() + dice.f() - 1.5) as f64 * 2.0;
+                    let v = v.clamp(0.0, 255.0) as u8;
                     image::Rgb([v, v, v])
                 });
                 views::flatten(&img, c, true)
@@ -687,7 +813,7 @@ pub(crate) mod tests {
             if name != "processor" && g.is_none() {
                 continue;
             }
-            let plan = Plan { sources: 4, sweeps: 4, radius: 3, step: 1, thorough };
+            let plan = Plan { sources: 4, sweeps: 4, radius: 3, step: 1, thorough, again: 0 };
             let t = tasks(&model, &cams, &focus, &plan);
             assert_eq!(t.len(), 5);
             let t0 = std::time::Instant::now();
@@ -707,6 +833,44 @@ pub(crate) mod tests {
             }
             println!("{name}: {near} of {all} within 1%, {:?}", t0.elapsed());
             assert!(near * 100 > all * 85, "{name}: {near} of {all}");
+        }
+    }
+
+    /// A faint pattern under noise, as on a plain glazed pot: a second look finds more of it,
+    /// and no more of it wrong.
+    #[test]
+    fn a_second_look_finds_more_and_stays_right() {
+        let (flats, cams, model, truth) = ball_scene_of(0.1, 2.0);
+        let focus = Focus { center: [0.0; 3], radius: 2.6, distance: 6.0 };
+        let job = Job::new(|_| ());
+        let gpu = Gpu::open(true);
+        for g in [None, gpu.as_deref()] {
+            let mut seen = vec![];
+            for again in [0, 1, 2] {
+                let plan = Plan { sources: 4, sweeps: 4, radius: 3, step: 1, thorough: false, again };
+                let t = tasks(&model, &cams, &focus, &plan);
+                let (maps, _) = measure(flats.clone(), &t, plan, 0.9, g, &job).unwrap();
+                let (mut right, mut wrong, mut off) = (0, 0, vec![]);
+                for i in 0..5 {
+                    let near: Vec<usize> = (0..5).filter(|k| *k != i).collect();
+                    let sure = confirm::confirmed(&maps, &flats, i, &near, 2);
+                    for y in 12..168 {
+                        for x in 12..228 {
+                            let k = y * 240 + x;
+                            if sure[k] {
+                                let e = (maps[i].as_ref().unwrap().depth[k] as f64 / truth(i, x, y).unwrap() - 1.0).abs();
+                                if e < 0.01 { right += 1 } else { wrong += 1 }
+                                off.push(e);
+                            }
+                        }
+                    }
+                }
+                off.sort_by(f64::total_cmp);
+                println!("{} again {again}: {right} right, {wrong} wrong of {}, middle {:.4}", if g.is_some() { "card" } else { "processor" }, 5 * 156 * 216, off[off.len() / 2]);
+                seen.push((right, wrong, off[off.len() / 2]));
+            }
+            assert!(seen[1].0 as f64 > seen[0].0 as f64 * 1.15, "{seen:?}");
+            assert!((seen[1].1 as f64 / seen[1].0 as f64) < seen[0].1 as f64 / seen[0].0 as f64 + 0.02 && seen[1].2 < seen[0].2 * 1.05, "{seen:?}");
         }
     }
 }

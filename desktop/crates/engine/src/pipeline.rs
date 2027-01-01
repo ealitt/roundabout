@@ -278,7 +278,7 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
         job.log(format!("Depth at {} px, so that it fits in memory", level.depth_side));
     }
     let flats = job.step("flatten", || views::load_flat(&photos, &some, level.depth_side, job))?;
-    let plan = Plan { sources: level.sources, sweeps: level.sweeps, radius: level.window, step: 1 + (level.window > 3) as i32, thorough: level.thorough };
+    let plan = Plan { sources: level.sources, sweeps: level.sweeps, radius: level.window, step: 1 + (level.window > 3) as i32, thorough: level.thorough, again: level.again };
     let tasks = depth::tasks(&model, &some, &focus, &plan);
     if tasks.is_empty() {
         return Err(trouble("no-depth", "no two photos look at the same part"));
@@ -374,7 +374,7 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
         guessed,
     };
     job.log(format!("Done in {:.1} s: {} triangles, closed: {}", facts.seconds, facts.triangles, facts.closed));
-    Ok(Built { scan: Scan { solid: mesh, wrapped, eyes, facts, edits: Edits::default() }, sorted })
+    Ok(Built { scan: Scan { solid: mesh, wrapped, cleaned: None, eyes, facts, edits: Edits::default() }, sorted })
 }
 
 /// A quick look at the pictures before a build: how sharp each is, from small copies.
