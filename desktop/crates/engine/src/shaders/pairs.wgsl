@@ -7,7 +7,7 @@
 // threads without atomics, and the bend of the lens is part of the job.
 struct Job {
   first: u32, n: u32, // matches in `points`
-  seed: u32, tries: u32, // tries of each of the 128 threads
+  seed: u32, tries: u32, // in all, and rounds of least squares << 16
   f: f32, bend1: f32, bend2: f32, gate: f32, // gate: squared, over the focal length
 };
 @group(0) @binding(0) var<storage, read> jobs: array<Job>;
@@ -256,7 +256,7 @@ fn search(@builtin(local_invocation_index) id: u32, @builtin(workgroup_id) wid: 
   state = (job.seed * 2654435761u) ^ ((id * 40503u + 1u) * 2246822519u);
   var top = 0.0;
   var mine = E9();
-  for (var h = 0u; h < job.tries; h++) {
+  for (var h = id; h < (job.tries & 0xffffu); h += T) {
     // Five different ones.
     var ix: array<u32, 5>;
     for (var i = 0u; i < 5u; i++) {
@@ -348,7 +348,8 @@ fn search(@builtin(local_invocation_index) id: u32, @builtin(workgroup_id) wid: 
   }
   workgroupBarrier();
   // Least squares on the turn and the direction; matches far off count less and less.
-  for (var it = 0u; it < 12u; it++) {
+  let rounds = min(job.tries >> 16u, 12u);
+  for (var it = 0u; it < rounds; it++) {
     let r = turn;
     let t = way;
     let u = normalize(cross(t, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(t.x) < 0.6)));
@@ -364,7 +365,7 @@ fn search(@builtin(local_invocation_index) id: u32, @builtin(workgroup_id) wid: 
     de[3] = essential(r, u);
     de[4] = essential(r, w);
     var l: array<f32, 20>;
-    let far = job.gate * select(4.0, 16.0, it < 6u);
+    let far = job.gate * select(4.0, 16.0, it * 2u < rounds);
     for (var i = id; i < n; i += T) {
       let v = load(i);
       let l0 = now[0] * v.x + now[1] * v.y + now[2];

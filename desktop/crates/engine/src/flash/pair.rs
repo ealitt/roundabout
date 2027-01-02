@@ -420,7 +420,7 @@ mod tests {
                 // The same pair four times, as seen through a bent lens of half the length.
                 let bend = |x: f64, y: f64| { let s = (0..30).fold(1.0, |s, _| 1.0 - 0.08 * (x * x + y * y) * s * s); [x * s * 0.5, y * s * 0.5] };
                 let points: Vec<[f32; 4]> = v.iter().map(|p| { let (a, b) = (bend(p[0], p[1]), bend(p[2], p[3])); [a[0], a[1], b[0], b[1]].map(|x| x as f32) }).collect();
-                let jobs: Vec<_> = (0..4).map(|k| gpu::pairs::Job { first: 0, n: 300, seed: k, tries: 2, f: 0.5, bends: [-0.32; 2], gate: 1e-6 }).collect();
+                let jobs: Vec<_> = (0..4).map(|k| gpu::pairs::Job::new(0, 300, k, 256, 12, 0.5, [-0.32; 2], 1e-6)).collect();
                 all.extend(gpu::pairs::search(g, &points, &jobs).unwrap().into_iter().map(|s| judge(&v, 1e-6, s.r, s.t)));
             }
             for f in all {

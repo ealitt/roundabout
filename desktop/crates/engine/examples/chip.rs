@@ -7,8 +7,18 @@ const HEAD: &str = r#"
 using namespace metal;
 "#;
 fn main() {
+    let only: Option<usize> = std::env::args().nth(1).and_then(|v| v.parse().ok());
+    let Some(only) = only else {
+        // Each in a process of its own, so that one that fails leaves the others alone.
+        for k in 0..14 {
+            let _ = std::process::Command::new(std::env::current_exe().unwrap()).arg(k.to_string()).status();
+        }
+        return;
+    };
     let g = Gpu::open(true).unwrap();
-    println!("{:?}", g.card());
+    if only == 13 {
+        return whole(&g);
+    }
     let n = 2048usize; // rows a photo
     let photos = 12;
     let mut r = 1u32;
@@ -59,18 +69,60 @@ fn main() {
     for (uint i = 0; i < {rows}; i++) best = max(best, max(max(acc[i].x, acc[i].y), max(acc[i].z, acc[i].w))); }}
   out[w * 128 + t] = best; }}"), threads, (2048 / (rows * 16)) * 66, (rows * 16) as f64 * 2048.0 * 128.0));
     }
-    for (name, code, threads, groups, ops) in list {
-        let Some(pipe) = maker.native("tile", &code, threads, 5) else { println!("no native programs here"); return };
+    for (name, ty, buffer, conv, rows, cols, threads) in [
+        ("direct, floats, 4 x 4 a thread", "float4", 1, "", 4usize, 4usize, 64usize),
+        ("direct, halves, 4 x 4 a thread", "half4", 2, "float4", 4, 4, 64),
+        ("direct, bytes, 4 x 4 a thread", "uchar4", 0, "float4", 4, 4, 64),
+        ("direct, floats, 4 x 8 a thread", "float4", 1, "", 4, 8, 64),
+        ("direct, halves, 2 x 8 a thread", "half4", 2, "float4", 2, 8, 128),
+    ] {
+        // A group is 32 columns of B wide, so that all its threads walk the same lines of memory.
+        let wide = 32 / cols;
+        let high = threads / wide * rows;
+        let sums = (0..rows).map(|i| (0..cols / 4).map(|j| format!("s{i}{j} += float4({});", (0..4).map(|c| format!("dot(a{i}, b{})", j * 4 + c)).collect::<Vec<_>>().join(", "))).collect::<String>()).collect::<String>();
+        let decl = (0..rows).flat_map(|i| (0..cols / 4).map(move |j| format!("float4 s{i}{j} = 0;"))).collect::<String>();
+        let la = (0..rows).map(|i| format!("float4 a{i} = {conv}(A[{i} * 32 + k]);")).collect::<String>();
+        let lb = (0..cols).map(|i| format!("float4 b{i} = {conv}(B[{i} * 32 + k]);")).collect::<String>();
+        let top = (0..rows).flat_map(|i| (0..cols / 4).map(move |j| format!("best = max(best, max(max(s{i}{j}.x, s{i}{j}.y), max(s{i}{j}.z, s{i}{j}.w)));"))).collect::<String>();
+        list.push((name.into(), format!("{HEAD} kernel void tile(device const {ty}* v [[buffer({buffer})]], device float* out [[buffer(4)]], uint w [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {{
+  const uint per = 2048 / {high}, pair = w / per, r0 = (w % per) * {high}; device const {ty}* A = v + (pair % 12 * 2048 + r0 + t / {wide} * {rows}) * 32; float best = 0;
+  for (uint b0 = 0; b0 < 2048; b0 += 32) {{ device const {ty}* B = v + ((pair * 5 + 1) % 12 * 2048 + b0 + t % {wide} * {cols}) * 32; {decl}
+    for (uint k = 0; k < 32; k++) {{ {la} {lb} {sums} }} {top} }}
+  out[w * {threads} + t] = best; }}"), threads as u32, (2048 / high * 66) as u32, (high * 2048 * 128) as f64));
+    }
+    for (name, code, threads, groups, ops) in list.into_iter().skip(only).take(1) {
+        let Some(pipe) = maker.native("tile", &code, threads, 5) else { if only == 0 { println!("no native programs here") }; return };
         let mut best = f64::MAX;
         for _ in 0..4 {
             let stamps = Stamps::new(&g);
             let mut e = g.encoder();
             g.pass(&mut e, &pipe, &[(0, b.as_entire_binding()), (1, f.as_entire_binding()), (2, h.as_entire_binding()), (3, f.as_entire_binding()), (4, out.as_entire_binding())], (groups, 1));
             let t = Instant::now();
-            let ok = g.read(e, &stamps, &[(&out, 0, 64)]).is_ok();
-            if ok { best = best.min(t.elapsed().as_secs_f64()); }
+            match g.read(e, &stamps, &[(&out, 0, 64)]) {
+                Ok(_) => best = best.min(t.elapsed().as_secs_f64()),
+                Err(x) => { println!("check: {name}: {x:#}"); break; }
+            }
         }
         println!("check: {name}: {:.0} billion multiply-adds a second ({:.1} ms)", groups as f64 * ops / best / 1e9, best * 1e3);
+    }
+}
+/// The real thing, at the two sizes it is used at and in jobs of several sizes.
+fn whole(g: &Gpu) {
+    use roundabout_engine::gpu::near::Near;
+    let mut r = 1u32;
+    for (photos, rows, sizes) in [(200usize, 512usize, [32usize, 128, 512, 2048]), (24, 3500, [2, 8, 32, 128])] {
+        let all: Vec<Vec<[u8; 128]>> = (0..photos).map(|_| (0..rows).map(|_| std::array::from_fn(|_| { r = r.wrapping_mul(747796405).wrapping_add(2891336453); ((r >> 24) as u8) >> 2 })).collect()).collect();
+        let t = Instant::now();
+        let near = Near::new(g, &all).unwrap();
+        println!("check: {photos} photos with {rows}: sent in {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+        let pairs: Vec<(usize, usize)> = (0..photos).flat_map(|a| (a + 1..photos).map(move |b| (a, b))).collect();
+        for n in sizes {
+            let _ = near.votes(&pairs[..n.min(pairs.len())], 0.8);
+            let t = Instant::now();
+            for _ in 0..3 { if near.votes(&pairs[..n.min(pairs.len())], 0.8).is_err() { println!("check: {n} pairs are too many"); return; } }
+            let took = t.elapsed().as_secs_f64() / 3.0;
+            println!("check: {rows} details, {n} pairs a job: {:.1} ms, {:.0} billion a second", took * 1e3, n.min(pairs.len()) as f64 * (rows * rows * 128) as f64 / took / 1e9);
+        }
     }
 }
 fn half(v: f32) -> u16 {

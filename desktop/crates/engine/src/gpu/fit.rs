@@ -100,6 +100,17 @@ impl Fit<'_> {
     }
 }
 
+fn pipes(gpu: &Gpu) -> Result<&Pipes> {
+    gpu.compiled(&gpu.fit, |gpu| {
+        let m = gpu.module(include_str!("../shaders/fit.wgsl"));
+        Pipes { all: STEPS.iter().map(|s| gpu.pipeline(&m, s)).collect() }
+    })
+}
+/// Gets ready ahead of time.
+pub fn warm(gpu: &Gpu) {
+    let _ = pipes(gpu);
+}
+
 /// → the new cameras and points, and how far off they are in pixels
 pub fn adjust(gpu: &Gpu, tr: &Tracks, at: &Cameras, x: &[V3], how: &How) -> Result<(Cameras, Vec<V3>, f64)> {
     let (n, g) = (at.r.len(), at.lens.len());
@@ -108,10 +119,7 @@ pub fn adjust(gpu: &Gpu, tr: &Tracks, at: &Cameras, x: &[V3], how: &How) -> Resu
     if g > 4 || m > 4096 || size > gpu.most() || tr.photo.len() as u64 * 192 > gpu.most() {
         bail!("too many photos or lenses to fit on the card");
     }
-    let pipes = gpu.compiled(&gpu.fit, |gpu| {
-        let m = gpu.module(include_str!("../shaders/fit.wgsl"));
-        Pipes { all: STEPS.iter().map(|s| gpu.pipeline(&m, s)).collect() }
-    })?;
+    let pipes = pipes(gpu)?;
     // Which observations make up what each two photos have in common.
     let mut many = vec![0u32; n * n];
     let pairs = |each: &mut dyn FnMut(usize, u32, u32)| {

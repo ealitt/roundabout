@@ -143,6 +143,16 @@ impl<'a> Matcher<'a> {
     }
     /// Votes of the 512 largest details choose the pairs; 2048 to 8192 are compared there.
     pub fn first(&self) -> Result<Vec<Raw>> {
+        // The card's programs for the next steps get ready meanwhile.
+        std::thread::scope(|s| {
+            if let Some(g) = self.gpu {
+                s.spawn(|| crate::gpu::pairs::warm(g));
+                s.spawn(|| crate::gpu::fit::warm(g));
+            }
+            self.choose_and_compare()
+        })
+    }
+    fn choose_and_compare(&self) -> Result<Vec<Raw>> {
         let n = self.set.shots.len();
         let mut clock = Clock::new(self.job);
         let every: Vec<(usize, usize)> = (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).collect();
@@ -207,17 +217,17 @@ impl<'a> Scene<'a> {
         let one = |p: usize, k: u32| { let x = self.shots[p].features[k as usize]; [0, 1].map(|i| ((x[i] as f64 - self.mid[p][i]) / self.guess[p]) as f32) };
         raws.iter().flat_map(|r| r.matches.iter().map(|m| { let (a, b) = (one(r.a, m[0]), one(r.b, m[1])); [a[0], a[1], b[0], b[1]] })).collect()
     }
-    fn job(&self, r: &Raw, first: usize, f: f64, bend: f64, tries: u32, seed: u32) -> pairs::Job {
-        let over = |p: usize| (bend * (self.guess[p] / self.half[p]).powi(2)) as f32;
+    fn job(&self, r: &Raw, first: usize, f: f64, bend: f64, (tries, rounds): (u32, u32), seed: u32) -> pairs::Job {
+        let over = |p: usize| bend * (self.guess[p] / self.half[p]).powi(2);
         let px = 2.0 / (f * (self.guess[r.a] + self.guess[r.b]));
-        pairs::Job { first: first as u32, n: r.matches.len() as u32, seed, tries, f: f as f32, bends: [over(r.a), over(r.b)], gate: (GATE * px).powi(2) as f32 }
+        pairs::Job::new(first, r.matches.len(), seed, tries, rounds, f, [over(r.a), over(r.b)], (GATE * px).powi(2))
     }
     /// Looks at all pairs: on the graphics card where there is one, on the cores otherwise.
     fn verify_all(&self, raws: &[Raw], f: f64, bend: f64, job: &Job) -> Result<Vec<Link>> {
         let good: Vec<&Raw> = raws.iter().filter(|r| r.matches.len() >= 16).collect();
         if let Some(g) = self.gpu.filter(|g| g.alive()) {
             let mut at = 0;
-            let jobs: Vec<_> = good.iter().map(|r| { at += r.matches.len(); self.job(r, at - r.matches.len(), f, bend, (TRIES / 128) as u32, (r.a * 7919 + r.b) as u32) }).collect();
+            let jobs: Vec<_> = good.iter().map(|r| { at += r.matches.len(); self.job(r, at - r.matches.len(), f, bend, (TRIES as u32, 12), (r.a * 7919 + r.b) as u32) }).collect();
             if let Ok(stands) = pairs::search(g, &self.points(&good), &jobs) {
                 job.check()?;
                 // The chip says how the photos stand; which matches agree is settled in long numbers.
@@ -268,7 +278,7 @@ impl<'a> Scene<'a> {
             let list = some(n);
             if let Some(g) = self.gpu.filter(|g| g.alive()) {
                 let first: Vec<usize> = list.iter().scan(0, |at, r| { *at += r.matches.len(); Some(*at - r.matches.len()) }).collect();
-                let jobs: Vec<_> = ways.iter().flat_map(|w| list.iter().zip(&first).enumerate().map(move |(k, (r, at))| self.job(r, *at, w.0, w.1, 1, k as u32 + 1))).collect();
+                let jobs: Vec<_> = ways.iter().flat_map(|w| list.iter().zip(&first).enumerate().map(move |(k, (r, at))| self.job(r, *at, w.0, w.1, (48, 8), k as u32 + 1))).collect();
                 if let Ok(s) = pairs::search(g, &self.points(&list), &jobs) {
                     return Ok(s.chunks(list.len()).map(|s| s.iter().zip(&list).map(|(s, r)| s.score / r.matches.len() as f64).sum()).collect());
                 }
