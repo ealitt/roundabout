@@ -10,10 +10,17 @@ on:
       mac:
         description: Which Mac (macos-15 often has none free)
         default: macos-26
+      before:
+        description: 'Beside these sets, also time this older commit'
+        default: ''
+      sets:
+        description: 'Time only how the photos are placed, on these example sets (hound pot drone), part by part'
+        default: ''
 permissions:
   contents: read
 jobs:
   time:
+    if: inputs.sets == ''
     runs-on: ${{ inputs.mac }}
     timeout-minutes: 40
     defaults:
@@ -59,3 +66,47 @@ jobs:
               print(e['name'], f['quality'], f['device'], round(f['seconds']), 's', f['triangles'], 'triangles', 'closed' if f['closed'] else 'open')
               for k, t in f['spent']: print('   ', k, round(t, 1))
           E
+  placing:
+    if: inputs.sets != ''
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: -C target-cpu=apple-m1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            desktop/target
+          key: placing2-${{ hashFiles('desktop/Cargo.lock') }}
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-apple-darwin
+      - run: cargo build --release -p roundabout-engine --example place --target aarch64-apple-darwin
+      # The version to compare with, built beside it.
+      - if: inputs.before != ''
+        run: |
+          git worktree add ../before ${{ inputs.before }}
+          cd ../before/desktop && cargo build --release -p roundabout-engine --example place --target aarch64-apple-darwin
+      - run: 'cargo test --release -p roundabout-engine --lib --target aarch64-apple-darwin -- near flash::'
+      - run: brew install ffmpeg
+      - name: Times
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu
+          p=target/aarch64-apple-darwin/release/examples/place
+          for s in ${{ inputs.sets }}; do
+            d=$PWD/sets/$s; mkdir -p $d
+            if [ $s = drone ]; then ffmpeg -v error -i ../public/examples/drone/drone.mp4 -vf fps=5 -q:v 3 $d/%04d.jpg
+            else cp ../public/examples/$s/*.jpg $d/; rm -f $d/cover.jpg; fi
+            for turn in 1 2; do
+              for how in "gpu flash" flash; do
+                if [ -n '${{ inputs.before }}' ]; then echo "=== $s, before: $how"; ../before/desktop/$p $d 1600 5000 999 $how; fi
+                echo "=== $s, now: $how"; $p $d 1600 5000 999 $how
+              done
+            done
+          done

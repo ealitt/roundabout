@@ -21,6 +21,19 @@ fn until(h: &mut Harness<'_, App>, most: u64, what: &str, ok: impl Fn(&App) -> b
     }
     h.run_steps(4);
 }
+/// A file of splats that lie on a ball of radius 1.
+fn ball_of_splats(to: &std::path::Path) {
+    let n = 8000;
+    let names = ["x", "y", "z", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"];
+    let mut o = format!("ply\nformat binary_little_endian 1.0\nelement vertex {n}\n{}end_header\n", names.map(|n| format!("property float {n}\n")).concat()).into_bytes();
+    for i in 0..n {
+        let z = 1.0 - (2 * i + 1) as f32 / n as f32;
+        let (r, t) = ((1.0 - z * z).sqrt(), i as f32 * 2.399_963);
+        let (x, y) = (r * t.cos(), r * t.sin());
+        [x, y, z, 1.0, -1.0, -1.0, 4.0, -3.8, -3.8, -6.0, 1.0 + z, -y, x, 0.0].iter().for_each(|v| o.extend(v.to_le_bytes()));
+    }
+    std::fs::write(to, o).unwrap();
+}
 fn window(files: Vec<std::path::PathBuf>) -> Harness<'static, App> {
     Harness::builder().with_size([1180.0, 780.0]).with_max_steps(8).wgpu().build_eframe(|cc| App::new(cc, files))
 }
@@ -152,6 +165,26 @@ fn the_way_from_photos_to_a_model() {
     h.get_by_label("Show color").click();
     h.run_steps(2);
 
+    // Its points, as they were measured and in one color.
+    h.get_by_label("Point cloud…").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_label("Point cloud…").click();
+    h.run_steps(3);
+    h.get_by_label("As measured").click();
+    h.get_by_label("One for all").click();
+    h.run_steps(3);
+    shot(&mut h, "7c-points");
+    let to = data.join("scan points.xyz");
+    h.state_mut().save_points(to.clone());
+    until(&mut h, 60, "a cloud of points", |a| a.points.job.is_none());
+    assert!(matches!(&h.state().points.told, Some(Ok(t)) if t.contains("scan points.xyz")), "{:?}", h.state().points.told);
+    let text = std::fs::read_to_string(to).unwrap();
+    assert!(text.lines().count() > 10_000 && text.lines().all(|l| l.ends_with(" 224 122 64")));
+    h.get_by_label("Close point cloud").click();
+    h.run_steps(3);
+    h.get_by_label("Basic").scroll_to_me();
+    h.run_steps(4);
+
     // Cleaned up, looked at, and taken back.
     let built = h.state().open.as_ref().unwrap().scan.solid.tri.len();
     h.get_by_label("Basic").click();
@@ -180,6 +213,23 @@ fn the_way_from_photos_to_a_model() {
     h.get_by_label("Roundabout").click();
     until(&mut h, 10, "the picture of the scan", |a| a.screen == Screen::Add && !a.covers.is_empty());
     shot(&mut h, "8-scans");
+    // Splats need no scan. The box is behind Settings.
+    let splats = data.join("ball.ply");
+    ball_of_splats(&splats);
+    h.get_by_label("Settings").click();
+    h.run_steps(3);
+    h.get_by_label("Point clouds…").click();
+    h.run_steps(3);
+    assert_eq!(h.state().points.source, roundabout::ui::points::Source::Splats);
+    h.state_mut().points.file = Some(splats);
+    h.state_mut().points.how.count = 50_000;
+    h.run_steps(3);
+    shot(&mut h, "8b-splats");
+    h.state_mut().save_points(data.join("ball points.glb"));
+    until(&mut h, 120, "points from splats", |a| a.points.job.is_none());
+    assert!(matches!(&h.state().points.told, Some(Ok(t)) if t.contains("ball points.glb")), "{:?}", h.state().points.told);
+    h.get_by_label("Close point cloud").click();
+    h.run_steps(3);
     h.get_by_label("Storage").click();
     h.run_steps(3);
     h.get_by_label("Delete every scan").click();
@@ -214,7 +264,7 @@ fn a_model_too_large_for_one_piece_of_memory_shows() {
         t[0] = wrapped.pos.len() as u32 - 1;
     }
     assert!(wrapped.pos.len() * 36 > 256 << 20);
-    let scan = Scan { cleaned: None, solid: Mesh { col: vec![[200, 30, 30]; pos.len()], pos, tri }, wrapped: Some(wrapped), eyes: vec![], facts: Facts::default(), edits: Edits::default() };
+    let scan = Scan { cleaned: None, solid: Mesh { col: vec![[200, 30, 30]; pos.len()], pos, tri }, wrapped: Some(wrapped), eyes: vec![], facts: Facts::default(), edits: Edits::default(), points: None };
     let entry = Entry { cleaned: None, id: "large".into(), name: "Large".into(), made: 0, inputs: vec![], settings: Default::default(), sorted: Default::default(), facts: Facts::default(), edits: Edits::default(), eyes: vec![] };
     let mut h = window(vec![]);
     // The other test may have left its own choices.

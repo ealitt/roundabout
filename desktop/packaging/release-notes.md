@@ -13,13 +13,17 @@ The Mac apps need macOS 13. Scans from an earlier version stay where they are.
 ## New in 0.3
 
 - **More points.** Every picture's depth is measured a second time, now knowing what the other pictures found. On the example sets that gives 18 to 40% more points, and fewer stray ones on most of them. It adds about 8 seconds at Medium on an Apple silicon Mac, and more without a graphics card. **Second looks** in the advanced controls sets how often, and 0 goes back to one look.
-- **Place all photos at once**, a new switch in the advanced controls. It follows [FlashSfM](https://github.com/harryzhangzhx/FlashSfM), written again for this app so that it needs no NVIDIA card. On four processor cores it compared and placed the 65 photos of the hound in 5 seconds in place of 15, and 198 frames of a video in 11 in place of 62, with the cameras in the same places. On an Apple silicon Mac the whole hound at Medium took 65 seconds in place of 80 or more. It is off unless you turn it on.
+- **Place all photos at once**, a new switch in the advanced controls. It follows [FlashSfM](https://github.com/harryzhangzhx/FlashSfM), written again for this app so that it needs no NVIDIA card. On a Mac its heaviest steps run on the graphics chip through Metal: on an M1, comparing and placing the 65 photos of the hound took 3 seconds, and 198 frames of a video 7. It is off unless you turn it on.
 - **Clean up** a finished model, with one button each:
   - **Tidy up** takes away loose bits, spikes and noise, closes holes, and leaves out triangles that the shape doesn't need.
   - **Make it light** goes down to about 10,000 triangles, for web pages and games.
   - **Even squares** builds the surface from four-sided faces, for Blender and other editors.
 - Color moves over, and OBJ and GLB keep the fine shape as a normal map. The model as built is kept, so **Undo the clean-up** brings it back.
 - **Show the faces** draws the edges of the triangles or squares on the model.
+- **Clouds of points**, apart from the rest, under **Settings > Point clouds** and in the advanced view of a model:
+  - Save a scan as points, evenly over its surface or as the photos measured it.
+  - Turn a file of **Gaussian splats** (`.ply`, `.sog`, `.splat`, `.ksplat`, `.spz`) into points on the surface it shows, without fog, insides and background.
+  - Each point gets one plain color, all points share one, or there is none. Files are PLY, XYZ, PCD, LAS or GLB.
 - Agents and the command line can do all of this too.
 
 ## The first start

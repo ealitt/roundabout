@@ -60,6 +60,24 @@ Spirula Studio and LichtFeld Studio match every pixel with a trained network, Ro
 rests on models under Meta's own license and wants a large graphics card. Its small open version was tried here
 and found fewer points than this does.
 
+## Clouds of points, and Gaussian splats
+
+These stay out of the way: **Settings > Point clouds** opens them, and so does **Point cloud** in the advanced view of a model.
+
+- **A scan as points.** Evenly spread over the finished surface, or as the photos measured them. They come turned,
+  cropped and at the size you set.
+- **Gaussian splats to points.** Reads `.ply` (the compressed kind too), `.sog`, `.splat`, `.ksplat` and `.spz`. It finds the surface
+  that the splats show and lays the points flat on it. Fog, insides, loose specks and the far background go, unless you
+  ask for them. A scene of 786,000 splats became a million points in 15 seconds on four processor cores.
+
+Both save PLY, XYZ, PCD, LAS or GLB, with up to 20 million points. Each point has one plain color, all points share one that
+you pick, or there is none. For visuals that have to draw fast, 50,000 to 200,000 points and one color go a long way.
+
+On the command line these are `roundabout-cli points` and `roundabout-cli splats`.
+
+Two limits: a file of splats doesn't say where the camera stood, so which side of a thin sheet is the front is a
+good guess; and splats have no scale, so the cloud has none either. Colors leave out shine that moves with the view.
+
 ## Placing all photos at once
 
 **Advanced > Place all photos at once (FlashSfM)** finds where the camera stood for all photos together, in place
@@ -67,7 +85,9 @@ of adding one photo after the other. It is off unless you turn it on. On the com
 
 The method is [FlashSfM](https://github.com/harryzhangzhx/FlashSfM) by Hao Xuan Zhang and Zhengbo Zou. Their
 program needs Linux and an NVIDIA card, so its steps were written again in Rust for this app, and run on
-any computer. On the example sets both ways put the cameras in the same places, typically within half a degree.
+any computer. On a graphics card, comparing the photos, finding how two of them stand to each other, and the
+fit of 120 photos or more run on the card: through Metal on a Mac. Smaller fits stay on the processor, which is
+quicker at them. On the example sets both ways put the cameras in the same places, typically within half a degree.
 
 Comparing and placing the photos, on four processor cores:
 
@@ -80,9 +100,10 @@ Comparing and placing the photos, on four processor cores:
 | Drone video, 79 frames | 2 s | 3 s | 79 and 78 |
 | Drone video, 198 frames | 11 s | 62 s | 198 and 198 |
 
-On an Apple silicon Mac these two steps took 7 seconds in place of 16 to 20 for the hound at Medium, and the whole
-build 65 in place of 80 to 88. The other steps take as long as before. Finished models came
-out the same to the eye. The hound and the pot had about a third fewer shared points between the photos.
+On an M1 Mac, with the graphics chip doing the heavy steps, the same two steps took 3 seconds for the hound, 5 to 7
+for the pot and 7 for the 198 frames. On that Mac's processor alone they took 7, 11 to 12 and 11 to 13. The other steps
+of a build take as long as before. Finished models came out the same to the eye. The hound and the pot had about a
+third fewer shared points between the photos.
 
 Its authors say that it can lose photos where few overlap or parts look alike. When fewer than six of ten
 photos find their place, the usual way takes over by itself.

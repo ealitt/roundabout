@@ -10,10 +10,14 @@ Roundabout for the desktop is Copyright (c) 2026 Eammon Littler, under the MIT l
 - Placing all photos at once is a port of [FlashSfM](https://github.com/harryzhangzhx/FlashSfM), Copyright 2026
   Hao Xuan Zhang and Zhengbo Zou, Apache License 2.0 (`crates/engine/src/flash/LICENSE-APACHE`). It was rewritten in
   Rust and changed so that it runs without an NVIDIA card; `crates/engine/src/flash/mod.rs` lists the changes. That
-  folder stays under the Apache License 2.0. InstantGS, which comes with FlashSfM, is not part of this.
+  folder and its shaders, `near.wgsl`, `pairs.wgsl` and `fit.wgsl`, stay under the Apache License 2.0. InstantGS, which comes with FlashSfM, is not part of this.
 - Making a model lighter uses [meshoptimizer](https://github.com/zeux/meshoptimizer) by Arseny Kapoulkine, MIT, through the `meshopt` crate.
 - Even squares come from [quadrs](https://github.com/vidstige/quadrs), MIT, which follows
   [Instant Meshes](https://github.com/wjakob/instant-meshes) by Wenzel Jakob and others, BSD 3-Clause.
+- Reading files of Gaussian splats follows [splat-transform](https://github.com/playcanvas/splat-transform), Copyright (c)
+  2011-2026 PlayCanvas Ltd., and [spz](https://github.com/nianticlabs/spz), Copyright (c) 2024 Niantic Labs, both MIT. Packed
+  SPZ files are opened with `ruzstd`, MIT. Spreading points over splats by their area follows the idea of
+  [3DGS-to-PC](https://github.com/Lewis-Stuart-11/3DGS-to-PC) by Lewis Stuart and others; none of its code is in here.
 - Bridging gaps between depths uses `delaunator`, ISC, by Mapbox and others.
 - Other Rust packages are listed in `Cargo.lock`, each under its own license. Their notices are in `licenses/Rust-packages.txt`.
 

@@ -9,7 +9,9 @@ use roundabout_engine::job::{Event, Job, Trouble};
 use roundabout_engine::library::{self, Entry};
 use roundabout_engine::model::Scan;
 use roundabout_engine::pipeline::{overall, Settings, STEPS};
+use roundabout_engine::points::{self, Color, From};
 use roundabout_engine::segment::Hint;
+use roundabout_engine::splat::{self, How};
 use roundabout_engine::{export, ffmpeg, gpu, log, models, picture, quality, sharp};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, Write};
@@ -76,6 +78,8 @@ fn tool(name: &str, about: &str, fields: Vec<(String, Value)>, must: &[&str], re
 }
 fn tools() -> Value {
     let id = || text("scan", "The scan's id, from list_scans or a finished build");
+    let count = || ("count".to_string(), json!({"type": "integer", "minimum": 1, "maximum": points::MOST, "default": How::default().count, "description": "About how many points"}));
+    let color = || text("color", "own (default): one plain color for each point. none: positions and directions only, the smallest file. Or one color for all of them, such as #d08040");
     let levels: Vec<&str> = quality::LEVELS.iter().map(|l| l.id).collect();
     json!([
         tool("read_guide", "How to get a good model with these tools. Read it once before the first build.", vec![], &[], true, false),
@@ -124,6 +128,20 @@ fn tools() -> Value {
             ("undo".into(), json!({"type": "boolean", "description": "Take the clean-up back instead"})),
         ], &["scan"], false, false),
         tool("export_scan", "Writes the model to a file. The ending decides the kind: .3mf or .stl for printing, .obj or .glb with color, .ply.", vec![id(), text("path", "Full path to write to"), ("replace".into(), json!({"type": "boolean", "description": "Write over a file that is already there"}))], &["scan", "path"], false, false),
+        tool("export_points", "Writes a finished scan as a cloud of points, for programs that want points and not a surface. The ending decides the kind: .ply (most programs), .xyz (plain text), .pcd, .las or .glb.", vec![
+            id(), text("path", "Full path to write to"),
+            ("from".into(), json!({"type": "string", "enum": ["surface", "measured"], "default": "surface", "description": "surface: points at even distances on the finished model. measured: what the photos measured, with gaps where they saw nothing. Older scans don't have it"})),
+            count(), color(),
+            ("replace".into(), json!({"type": "boolean", "description": "Write over a file that is already there"})),
+        ], &["scan", "path"], false, false),
+        tool("splats_to_points", "Turns a file of Gaussian splats into a cloud of points on the surface they show. No scan is needed. Takes seconds, up to a minute or two for many millions of points.", vec![
+            text("file", "Full path of a .ply, .sog, .splat, .ksplat or .spz file of splats"), text("path", "Full path to write to: .ply, .xyz, .pcd, .las or .glb"),
+            count(), color(),
+            ("surface".into(), json!({"type": "boolean", "default": true, "description": "Only what can be seen from outside, laid flat, without fog, insides and loose specks. false: every splat gives its share"})),
+            ("background".into(), json!({"type": "boolean", "default": false, "description": "Keep the far surroundings and the sky, not only the detailed middle"})),
+            ("faint".into(), json!({"type": "number", "minimum": 0, "maximum": 1, "default": 0.1, "description": "Leave out splats fainter than this"})),
+            ("replace".into(), json!({"type": "boolean", "description": "Write over a file that is already there"})),
+        ], &["file", "path"], false, false),
         tool("delete_scan", "Deletes one finished scan for good. The photos stay. Only when the person asked.", vec![id()], &["scan"], false, true),
         tool("delete_all_scans", "Deletes every finished scan for good. The photos stay. Only when the person asked.", vec![("sure".into(), json!({"type": "boolean", "const": true}))], &["sure"], false, true),
     ])
@@ -316,6 +334,27 @@ impl Server {
                 }
                 let files = export::save(&s, &to)?;
                 Out::Json(json!({"files": files, "millimeters": s.edits.mm_per_unit.is_some(), "note": if s.edits.mm_per_unit.is_some() { "At its real size" } else { "No size was set, so slicers will open it at a made-up one" }}))
+            }
+            "export_points" | "splats_to_points" => {
+                let to = PathBuf::from(word("path").unwrap_or(""));
+                if !to.is_absolute() {
+                    bail!("Give the full path of the file to write");
+                }
+                if to.exists() && yes("replace") != Some(true) {
+                    bail!("{} is already there. Pick another name, or set replace.", to.display());
+                }
+                let color = Color::of(word("color").unwrap_or("own"))?;
+                let count = a.get("count").and_then(Value::as_u64).map_or(How::default().count, |n| n as usize);
+                let (c, mm) = if name == "export_points" {
+                    work::scan_points(word("scan").unwrap_or(""), if word("from") == Some("measured") { From::Measured } else { From::Surface }, count)?
+                } else {
+                    let faint = a.get("faint").and_then(Value::as_f64).map_or(How::default().faint, |v| v as f32);
+                    let how = How { count, surface: yes("surface") != Some(false), whole: yes("background") == Some(true), faint };
+                    (splat::to_points(&splat::read(Path::new(word("file").unwrap_or("")))?, &how, &Job::quiet())?, false)
+                };
+                points::save(&c, &to, color, mm)?;
+                let (lo, hi) = roundabout_engine::solid::bounds(&c.pos);
+                Out::Json(json!({"file": to, "points": c.len(), "millimeters": mm, "from": lo, "to": hi}))
             }
             "delete_scan" => {
                 library::delete(word("scan").unwrap_or(""))?;

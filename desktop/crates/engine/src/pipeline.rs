@@ -215,7 +215,15 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
         photos = p;
         ready_masks = Some(m);
     }
-    let mut set = job.step("features", || features::find_all(&photos, level.side, level.points, level.contrast, gpu, job))?;
+    let mut set = job.step("features", || {
+        std::thread::scope(|s| {
+            if let Some(g) = gpu.filter(|_| level.flash) {
+                let n = photos.len();
+                s.spawn(move || flash::warm(g, n));
+            }
+            features::find_all(&photos, level.side, level.points, level.contrast, gpu, job)
+        })
+    })?;
     // Photos that are far blurrier than the rest do harm in every later step.
     let stay = sharp::pick_photos(&set.sharp, level.strict);
     let go = stay.iter().filter(|s| !**s).count();
@@ -392,8 +400,9 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
         moved: through > MOVED,
         guessed,
     };
+    let points = ready.measured_points();
     job.log(format!("Done in {:.1} s: {} triangles, closed: {}", facts.seconds, facts.triangles, facts.closed));
-    Ok(Built { scan: Scan { solid: mesh, wrapped, cleaned: None, eyes, facts, edits: Edits::default() }, sorted })
+    Ok(Built { scan: Scan { solid: mesh, wrapped, cleaned: None, eyes, facts, edits: Edits::default(), points: Some(std::sync::Arc::new(points)) }, sorted })
 }
 
 /// A quick look at the pictures before a build: how sharp each is, from small copies.

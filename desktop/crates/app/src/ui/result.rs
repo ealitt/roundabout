@@ -7,7 +7,7 @@ use roundabout_engine::model::{Edits, Scan};
 use roundabout_engine::quality::LEVELS;
 
 fn copy(s: &Scan) -> Scan {
-    Scan { solid: s.solid.clone(), wrapped: s.wrapped.clone(), cleaned: s.cleaned.clone(), eyes: vec![], facts: s.facts.clone(), edits: s.edits }
+    Scan { solid: s.solid.clone(), wrapped: s.wrapped.clone(), cleaned: s.cleaned.clone(), eyes: vec![], facts: s.facts.clone(), edits: s.edits, points: s.points.clone() }
 }
 
 impl App {
@@ -258,6 +258,10 @@ impl App {
             _ => {
                 theme::soft(ui, "OBJ and GLB keep the photo color.");
             }
+        }
+        if advanced && ui.button("Point cloud…").clicked() {
+            self.points.source = super::points::Source::Scan;
+            (self.points.open, self.points.told) = (true, None);
         }
         if let Some(k) = kind {
             o.saving = true;

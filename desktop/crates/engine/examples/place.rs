@@ -18,7 +18,12 @@ fn main() -> anyhow::Result<()> {
     println!("{} photos, {} unreadable, focal {:?} known {}", list.len(), bad.len(), list[0].focal, list[0].focal_known);
     let g = if has("gpu") { gpu::Gpu::open(true) } else { None };
     let t = Instant::now();
-    let set = features::find_all(&list, num(1, 1200) as u32, num(2, 3500), 0.01, g.as_deref(), &job)?;
+    let set = std::thread::scope(|s| {
+        if let Some(g) = g.as_deref() {
+            s.spawn(|| flash::warm(g, list.len()));
+        }
+        features::find_all(&list, num(1, 1200) as u32, num(2, 3500), 0.01, g.as_deref(), &job)
+    })?;
     println!("features {:.1} s, {} a photo", t.elapsed().as_secs_f64(), set.descriptors.iter().map(Vec::len).sum::<usize>() / list.len());
     let say = |t: f64, m: &sfm::Model| println!("placing {t:.1} s: {} of {}, {} points, {:.2} px, {:?}", m.placed(), list.len(), m.points.len(), m.error, m.lenses[0]);
     let t = Instant::now();

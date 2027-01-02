@@ -314,9 +314,19 @@ enum Found {
     New(V3, Vec<Sight>),
 }
 
+/// A lens that bends the corners over, or a focal length that runs away, is no lens.
+fn sane(old: &Lens, l: &Lens, s: &Shot) -> bool {
+    let r = (s.w / 2.0).hypot(s.h / 2.0) / l.f;
+    (0.5..2.0).contains(&(l.f / old.f)) && l.k[0].abs() < 1.5 && (0.25..8.0).contains(&(l.f / s.w.max(s.h))) && (0..=8).all(|q| {
+        let r2 = (r * q as f64 / 8.0).powi(2);
+        1.0 + r2 * (3.0 * l.k[0] + r2 * (5.0 * l.k[1] + r2 * 7.0 * l.k[2])) > 0.2
+    })
+}
+
 struct Grower<'a> {
-    /// The solver stops when a round gains less than this share. 0 goes on to the last digit.
-    enough: f64,
+    /// All photos were placed at once, so they are fitted that way too.
+    at_once: bool,
+    gpu: Option<&'a crate::gpu::Gpu>,
     shots: &'a [Shot],
     pairs: &'a [Pair],
     links: &'a Links,
@@ -374,12 +384,11 @@ pub fn place(shots: &[Shot], pairs: &[Pair], job: &Job) -> anyhow::Result<Model>
 
 /// Goes on from photos that were placed all at once: the full lens, more points, and the
 /// photos that were left out, one at a time.
-pub fn go_on(shots: &[Shot], pairs: &[Pair], poses: Vec<Option<Pose>>, lenses: Vec<Lens>, points: Vec<Point>, job: &Job) -> anyhow::Result<Model> {
+pub fn go_on(gpu: Option<&crate::gpu::Gpu>, shots: &[Shot], pairs: &[Pair], poses: Vec<Option<Pose>>, lenses: Vec<Lens>, points: Vec<Point>, job: &Job) -> anyhow::Result<Model> {
     let links = Links::new(shots, pairs);
     let mut g = Grower::new(shots, pairs, &links, job);
     (g.poses, g.lenses) = (poses, lenses);
-    // They stand well already, so there is no need to go on to the last digit.
-    g.enough = 1e-4;
+    (g.at_once, g.gpu) = (true, gpu);
     let (of, all) = (&g.lenses, shots);
     g.straight.par_iter_mut().enumerate().for_each(|(i, s)| {
         for (x, f) in s.iter_mut().zip(&all[i].features) {
@@ -472,7 +481,8 @@ impl<'a> Grower<'a> {
         let mut shapes: HashMap<usize, bool> = HashMap::new();
         let mixed = shots.iter().any(|s| *shapes.entry(s.lens).or_insert(s.w > s.h) != (s.w > s.h));
         Grower {
-            enough: 0.0,
+            at_once: false,
+            gpu: None,
             shots,
             pairs,
             links,
@@ -673,6 +683,11 @@ impl<'a> Grower<'a> {
     /// poses of these photos move, and only what they see counts.
     fn solve(&mut self, around: Option<&[usize]>, terms: u32, rounds: u32) {
         let t0 = std::time::Instant::now();
+        if self.at_once && around.is_none() {
+            self.fit(terms, rounds as usize);
+            self.solving += t0.elapsed().as_secs_f64();
+            return;
+        }
         let mut slot = vec![-1i32; self.shots.len()];
         let mut cams: Vec<usize> = vec![];
         let mut pts: Vec<usize> = vec![];
@@ -720,7 +735,7 @@ impl<'a> Grower<'a> {
             }
         }
         let weight = vec![1.0f32; px.len()];
-        let out = reconstruction::bundle_adjust(&poses, &k4, &at, &index, &px, &weight, &[], &[], &[], rounds, &group, terms, &[f32::NAN, f32::NAN, f32::NAN, f32::NAN, self.enough as f32], &fixed, &bend);
+        let out = reconstruction::bundle_adjust(&poses, &k4, &at, &index, &px, &weight, &[], &[], &[], rounds, &group, terms, &[], &fixed, &bend);
         let (nc, np) = (cams.len(), pts.len());
         if out.len() < nc * 20 + np * 3 + 2 || !out[..nc * 20 + np * 3 + 2].iter().all(|v| v.is_finite()) {
             return;
@@ -744,32 +759,82 @@ impl<'a> Grower<'a> {
                 let l = self.lenses[i];
                 change.entry(self.shots[i].lens).or_insert((k[0] / l.f, k[2] - l.cx, k[3] - l.cy, [k[4], k[5], k[6]]));
             }
-            // A lens that bends the corners over, or a focal length that runs away, is no lens.
-            let sane = change.values().all(|c| (0.5..2.0).contains(&c.0) && c.3[0].abs() < 1.5) && self.shots.iter().enumerate().all(|(i, s)| {
-                let Some(c) = change.get(&s.lens) else { return true };
-                let l = Lens { f: self.lenses[i].f * c.0, cx: s.w / 2.0, cy: s.h / 2.0, k: c.3 };
-                let r = (s.w / 2.0).hypot(s.h / 2.0) / l.f;
-                (0..=8).all(|q| {
-                    let r2 = (r * q as f64 / 8.0).powi(2);
-                    1.0 + r2 * (3.0 * l.k[0] + r2 * (5.0 * l.k[1] + r2 * 7.0 * l.k[2])) > 0.2
-                }) && (0.25..8.0).contains(&(l.f / s.w.max(s.h)))
-            });
-            if sane {
-                for (i, s) in self.shots.iter().enumerate() {
-                    if let Some((f, dx, dy, k)) = change.get(&s.lens) {
-                        let l = &mut self.lenses[i];
-                        *l = Lens { f: l.f * f, cx: l.cx + dx, cy: l.cy + dy, k: *k };
-                    }
-                }
-                let (shots, lenses) = (self.shots, &self.lenses);
-                self.straight.par_iter_mut().enumerate().for_each(|(i, s)| {
-                    for (x, f) in s.iter_mut().zip(&shots[i].features) {
-                        *x = lenses[i].straight(f[0] as f64, f[1] as f64);
-                    }
-                });
+            let lenses: Vec<Lens> = self.shots.iter().zip(&self.lenses).map(|(s, l)| change.get(&s.lens).map_or(*l, |(f, dx, dy, k)| Lens { f: l.f * f, cx: l.cx + dx, cy: l.cy + dy, k: *k })).collect();
+            if self.shots.iter().zip(&self.lenses).zip(&lenses).all(|((s, old), l)| !change.contains_key(&s.lens) || sane(old, l, s)) {
+                self.lenses = lenses;
+                self.straighten();
             }
         }
         self.solving += t0.elapsed().as_secs_f64();
+    }
+
+    /// The same with FlashSfM's solver, which goes on from a good start.
+    fn fit(&mut self, terms: u32, rounds: usize) {
+        use crate::flash::bundle::{self, Cameras, How, Tracks};
+        let mut lists: Vec<(usize, Vec<(u32, u32)>)> = self.points.iter().enumerate().filter(|p| p.1.views.len() > 1).map(|(k, p)| (k, p.views.clone())).collect();
+        if lists.len() < 8 {
+            return;
+        }
+        lists.iter_mut().for_each(|l| l.1.sort_unstable());
+        lists.sort_by_key(|l| (std::cmp::Reverse(l.1.len()), l.0));
+        let mut tr = Tracks { start: vec![0], ..Default::default() };
+        for (_, views) in &lists {
+            for (i, f) in views {
+                tr.photo.push(*i);
+                tr.feature.push(*f);
+                tr.xy.push(self.shots[*i as usize].features[*f as usize].map(|v| v as f64));
+            }
+            tr.start.push(tr.photo.len());
+        }
+        let mut names: Vec<usize> = self.shots.iter().map(|s| s.lens).collect();
+        names.sort_unstable();
+        names.dedup();
+        let of: Vec<usize> = self.shots.iter().map(|s| names.binary_search(&s.lens).unwrap()).collect();
+        // Everything about the size of 1, as the solver likes it.
+        let centers: Vec<V3> = self.poses.iter().flatten().map(|p| p.center()).collect();
+        let mid: V3 = std::array::from_fn(|k| median(centers.iter().map(|c| c[k]).collect()));
+        let wide = median(centers.iter().map(|c| norm(&sub(c, &mid))).collect()).max(1e-12);
+        let size: Vec<f64> = self.shots.iter().map(|s| s.w.max(s.h)).collect();
+        let at = Cameras {
+            r: self.poses.iter().map(|p| p.map_or(I3, |p| p.r)).collect(),
+            c: self.poses.iter().map(|p| p.map_or([0.0; 3], |p| scale(&sub(&p.center(), &mid), 1.0 / wide))).collect(),
+            lens: (0..names.len())
+                .map(|l| {
+                    let i = of.iter().position(|o| *o == l).unwrap();
+                    let (k, s) = (self.lenses[i], &self.shots[i]);
+                    [k.f / size[i], k.k[0], (k.cx - s.w / 2.0) / size[i], (k.cy - s.h / 2.0) / size[i], k.k[1], k.k[2]]
+                })
+                .collect(),
+            of: of.clone(),
+            mid: self.shots.iter().map(|s| [s.w / 2.0, s.h / 2.0]).collect(),
+            size: size.clone(),
+        };
+        let x: Vec<V3> = lists.iter().map(|l| scale(&sub(&self.points[l.0].at, &mid), 1.0 / wide)).collect();
+        let how = How { rounds, scale: 1.0, tolerance: 1e-4, damp: 1e-7, turns_fixed: false, lens: [terms & 1 != 0, terms & 4 != 0, terms & 2 != 0, terms & 2 != 0, terms & 8 != 0, terms & 16 != 0] };
+        let (new, x, _) = bundle::adjust(self.gpu, &tr, &at, &x, &how);
+        let lenses: Vec<Lens> = self.shots.iter().enumerate().map(|(i, s)| { let l = new.lens[of[i]]; Lens { f: l[0] * size[i], cx: s.w / 2.0 + l[2] * size[i], cy: s.h / 2.0 + l[3] * size[i], k: [l[1], l[4], l[5]] } }).collect();
+        if !self.lenses.iter().zip(&lenses).zip(self.shots).all(|((old, l), s)| sane(old, l, s)) {
+            return;
+        }
+        for (i, p) in self.poses.iter_mut().enumerate() {
+            if p.is_some() {
+                let c = add(&scale(&new.c[i], wide), &mid);
+                *p = Some(Pose { r: new.r[i], t: scale(&mul(&new.r[i], &c), -1.0) });
+            }
+        }
+        lists.iter().zip(&x).for_each(|(l, x)| self.points[l.0].at = add(&scale(x, wide), &mid));
+        self.error = bundle::off(&tr, &new, &x);
+        self.lenses = lenses;
+        self.straighten();
+    }
+    /// Every detail where it would be without the bend of its lens.
+    fn straighten(&mut self) {
+        let (shots, lenses) = (self.shots, &self.lenses);
+        self.straight.par_iter_mut().enumerate().for_each(|(i, s)| {
+            for (x, f) in s.iter_mut().zip(&shots[i].features) {
+                *x = lenses[i].straight(f[0] as f64, f[1] as f64);
+            }
+        });
     }
 
     /// Takes out what does not fit. → observations removed

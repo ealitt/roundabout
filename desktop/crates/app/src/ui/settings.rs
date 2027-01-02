@@ -9,6 +9,7 @@ impl App {
             return;
         }
         let before = (self.prefs.theme.clone(), self.prefs.side, self.prefs.log);
+        let mut points = false;
         let r = theme::modal(ctx, "settings", |ui| {
             ui.set_width(440.0);
             let shut = ui
@@ -28,6 +29,11 @@ impl App {
             theme::soft(ui, "The graphics card is much faster. Use the processor if builds fail or look wrong.");
             ui.add_space(8.0);
             theme::switch(ui, &mut self.prefs.log, "Show the log", "Every step the app takes, line by line, along the bottom. For finding out why something goes wrong.");
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                points = ui.button("Point clouds…").clicked();
+                theme::soft(ui, "From Gaussian splats or a scan");
+            });
             ui.add_space(12.0);
             theme::main_button(ui, "Done", false, true).clicked() || shut
         });
@@ -35,7 +41,10 @@ impl App {
             self.prefs.write();
             self.apply_theme(ctx);
         }
-        if r.inner || r.should_close() {
+        if points {
+            (self.points.open, self.points.told) = (true, None);
+        }
+        if r.inner || r.should_close() || points {
             self.settings_open = false;
         }
     }
