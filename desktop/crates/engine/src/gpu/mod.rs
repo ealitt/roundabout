@@ -274,7 +274,7 @@ impl Gpu {
     pub fn compiled<'a, T: Send + 'static>(&self, slot: &'a OnceLock<Option<T>>, make: impl FnOnce(&Maker) -> T + Send + 'static) -> Result<&'a T> {
         slot.get_or_init(|| {
             let (tell, done) = mpsc::channel();
-            let maker = Maker { device: self.device.clone(), half: self.device.features().contains(wgpu::Features::SHADER_F16), apple: self.device.features().contains(wgpu::Features::PASSTHROUGH_SHADERS) };
+            let maker = self.maker();
             std::thread::spawn(move || {
                 let _ = tell.send(make(&maker));
             });
@@ -287,6 +287,10 @@ impl Gpu {
         })
         .as_ref()
         .ok_or_else(|| anyhow!("the graphics card's driver took too long over a shader"))
+    }
+    pub fn maker(&self) -> Maker {
+        let has = self.device.features();
+        Maker { device: self.device.clone(), half: has.contains(wgpu::Features::SHADER_F16), apple: has.contains(wgpu::Features::PASSTHROUGH_SHADERS) }
     }
     /// One pass of one shader.
     pub fn pass(&self, encoder: &mut wgpu::CommandEncoder, pipe: &wgpu::ComputePipeline, bind: &[(u32, wgpu::BindingResource)], groups: (u32, u32)) {
