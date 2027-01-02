@@ -115,6 +115,7 @@ impl<'a> Matcher<'a> {
     /// Votes of the 512 largest details choose the pairs; 2048 to 8192 are compared there.
     pub fn first(&self) -> Result<Vec<Raw>> {
         let n = self.set.shots.len();
+        let mut clock = Clock::new(self.job);
         let every: Vec<(usize, usize)> = (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).collect();
         let small = every.len() <= 1000;
         let pairs = if small {
@@ -134,10 +135,12 @@ impl<'a> Matcher<'a> {
             let mut out: Vec<_> = out.into_iter().collect();
             out.sort_unstable();
             self.job.log(format!("{} of {} pairs chosen by vote", out.len(), every.len()));
+            clock.lap("choosing pairs");
             out
         };
         let from = if small { 0.0 } else { 0.4 };
         let m = self.run(&pairs, self.few(), &|f| self.job.progress("matching", from + (1.0 - from) * f, format!("{} pairs", pairs.len())))?;
+        clock.lap("comparing details");
         Ok(pairs.into_iter().zip(m).map(|((a, b), matches)| Raw { a, b, matches }).collect())
     }
     fn more(&self, pairs: &[(usize, usize)], few: usize) -> Result<Vec<Raw>> {
@@ -236,6 +239,21 @@ impl<'a> Scene<'a> {
     }
 }
 
+/// How long each part takes, for the log.
+struct Clock<'a> {
+    job: &'a Job,
+    last: std::time::Instant,
+}
+impl<'a> Clock<'a> {
+    fn new(job: &'a Job) -> Self {
+        Clock { job, last: std::time::Instant::now() }
+    }
+    fn lap(&mut self, what: &str) {
+        self.job.log(format!("FlashSfM: {what} took {:.2} s", self.last.elapsed().as_secs_f64()));
+        self.last = std::time::Instant::now();
+    }
+}
+
 /// Middle 0 and typical distance 1, over the photos that are held.
 fn level(c: &mut [V3], held: &[bool]) {
     let some: Vec<V3> = c.iter().zip(held).filter(|x| *x.1).map(|x| *x.0).collect();
@@ -287,7 +305,9 @@ pub fn place(set: &Set, raws: Vec<Raw>, m: &Matcher, job: &Job) -> Result<Model>
             Pair { a: l.a, b: l.b, matches, flat: 0.0, weak: false }
         })
         .collect();
+    let mut clock = Clock::new(job);
     let out = sfm::go_on(&set.shots, &pairs, poses, lenses, points, job)?;
+    clock.lap("the finish");
     job.log(format!("{} of {n} photos placed in {:.1} s, {} points, {:.2} px off", out.placed(), t.elapsed().as_secs_f64(), out.points.len(), out.error));
     Ok(out)
 }
@@ -306,6 +326,7 @@ fn geometry(scene: &Scene, raws: &mut Vec<Raw>, m: &Matcher, f: f64, bend: f64, 
         Ok(v.into_iter().flatten().collect())
     };
     tell(0.2, "checking the pairs");
+    let mut clock = Clock::new(job);
     let mut links = verify(raws)?;
     if links.len() < 2 {
         return Err(trouble("no-cameras", "no two photos show the object from different sides"));
@@ -314,6 +335,7 @@ fn geometry(scene: &Scene, raws: &mut Vec<Raw>, m: &Matcher, f: f64, bend: f64, 
     let firm = graph::cohesion(n, &links, &good(&links));
     let loose = firm < 0.005;
     job.log(format!("{} of {} pairs hold, cohesion {firm:.4}", links.len(), raws.len()));
+    clock.lap("checking the pairs");
     let strength = |l: &Link| (l.view.count as f64).min(1000.0) / 1000.0;
     if loose {
         // Hardly connected: more pairs around the weak links, while that still brings any.
@@ -361,6 +383,9 @@ fn geometry(scene: &Scene, raws: &mut Vec<Raw>, m: &Matcher, f: f64, bend: f64, 
             }
         }
     }
+    if loose {
+        clock.lap("looking for more pairs");
+    }
     job.check()?;
     tell(0.5, "turning all photos at once");
     let mut w: Vec<f64> = links.iter().map(strength).collect();
@@ -377,6 +402,7 @@ fn geometry(scene: &Scene, raws: &mut Vec<Raw>, m: &Matcher, f: f64, bend: f64, 
     let least: Vec<bool> = (0..all.len()).map(|t| all.of(t).len() >= 3).collect();
     let three = all.some(|t| least[t]);
     let sub_ = three.longest(n, 100);
+    clock.lap("turning and following");
     job.check()?;
     tell(0.6, "finding where they stand");
     let v: Vec<V3> = links.iter().map(|l| tmul(&turns.r[l.b], &l.view.t)).collect();
@@ -393,6 +419,7 @@ fn geometry(scene: &Scene, raws: &mut Vec<Raw>, m: &Matcher, f: f64, bend: f64, 
     // Any one photo of each lens.
     let first: Vec<usize> = (0..=*scene.of.iter().max().unwrap()).map(|l| scene.of.iter().position(|o| *o == l).unwrap()).collect();
     let start = |c: Vec<V3>| Cameras { r: turns.r.clone(), c, lens: first.iter().map(|p| [f, bend * (f * scene.guess[*p] / scene.half[*p]).powi(2)]).collect(), of: scene.of.clone(), size: scene.guess.clone(), mid: scene.mid.clone() };
+    clock.lap("finding places");
     tell(0.7, "fitting all photos together");
     let coarse = |scale: f64, fixed: bool| How { rounds: 8, scale, tolerance: 1e-2, damp: 1e-4, turns_fixed: fixed, bend_fixed: false };
     let mut at = start(c);
@@ -413,6 +440,7 @@ fn geometry(scene: &Scene, raws: &mut Vec<Raw>, m: &Matcher, f: f64, bend: f64, 
     (at, x, _) = adjust(&sub_, &at, &x, &coarse(8.0, true));
     (at, _, _) = adjust(&sub_, &at, &x, &coarse(2.0, false));
     job.check()?;
+    clock.lap("the coarse fit");
     // The lens the photos agree on, against the one the pairs were checked with.
     let ratio = median(scene.of.iter().map(|l| at.lens[*l][0] / f).collect());
     if again < 2 && !scene.known && (0.3..3.0).contains(&ratio) && (ratio - 1.0).abs() > 0.05 {
@@ -433,6 +461,7 @@ fn geometry(scene: &Scene, raws: &mut Vec<Raw>, m: &Matcher, f: f64, bend: f64, 
         (at, x, _) = adjust(&full, &at, &x, &How { rounds: 8, scale, tolerance, damp: 1e-7, turns_fixed: false, bend_fixed: false });
         job.check()?;
     }
+    clock.lap("the full fit");
     let mut seen = vec![0; n];
     full.photo.iter().for_each(|p| seen[*p as usize] += 1);
     let held: Vec<bool> = (0..n).map(|i| held[i] && seen[i] >= 15).collect();
