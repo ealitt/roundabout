@@ -20,7 +20,7 @@ pub mod graph;
 pub mod pair;
 
 use crate::features::Set;
-use crate::gpu::{matcher::Loaded, Gpu};
+use crate::gpu::{near::Near, Gpu};
 use crate::job::{trouble, Job};
 use crate::matches::compare;
 use crate::math::*;
@@ -70,12 +70,12 @@ impl<'a> Matcher<'a> {
         let set = self.set;
         let mut used = vec![false; set.shots.len()];
         pairs.iter().for_each(|(a, b)| (used[*a], used[*b]) = (true, true));
-        let d: Vec<Vec<[u8; 128]>> = (0..set.shots.len()).into_par_iter().map(|i| if used[i] { set.by_size[i].iter().take(few).map(|k| set.descriptors[i][*k as usize]).collect() } else { vec![] }).collect();
+        let d: Vec<Vec<[u8; 128]>> = (0..set.shots.len()).into_par_iter().map(|i| if used[i] { self.largest(i, few) } else { vec![] }).collect();
         let done = std::sync::atomic::AtomicUsize::new(0);
         let more = |k: usize| tell((done.fetch_add(k, std::sync::atomic::Ordering::Relaxed) + k) as f64 / pairs.len() as f64);
         // Back to the photo's own numbers.
         let own = |(a, b): &(usize, usize), m: Vec<[u32; 2]>| -> Vec<[u32; 2]> { m.into_iter().take(MOST).map(|[i, j]| [set.by_size[*a][i as usize], set.by_size[*b][j as usize]]).collect() };
-        if let Some(l) = self.gpu.filter(|g| g.alive()).and_then(|g| Loaded::new(g, &d).ok()) {
+        if let Some(l) = self.gpu.filter(|g| g.alive()).and_then(|g| Near::new(g, &d).ok()) {
             let got: Result<Vec<_>> = l
                 .jobs(pairs)
                 .into_par_iter()
@@ -83,7 +83,7 @@ impl<'a> Matcher<'a> {
                 .map(|r| {
                     self.job.check()?;
                     let list = &pairs[r];
-                    let m = l.run(list, 0.8)?;
+                    let m = l.matches(list, 0.8)?;
                     more(list.len());
                     Ok(list.iter().zip(m).map(|(p, m)| own(p, m)).collect::<Vec<_>>())
                 })
@@ -103,6 +103,35 @@ impl<'a> Matcher<'a> {
             })
             .collect()
     }
+    /// How many of the 512 largest details each pair shares.
+    fn votes(&self, pairs: &[(usize, usize)]) -> Result<Vec<u32>> {
+        let tell = |f: f64| self.job.progress("matching", 0.4 * f, "choosing which photos to compare".to_string());
+        if let Some(g) = self.gpu.filter(|g| g.alive()) {
+            let d: Vec<Vec<[u8; 128]>> = (0..self.set.shots.len()).map(|i| self.largest(i, 512)).collect();
+            if let Ok(n) = Near::new(g, &d) {
+                let done = std::sync::atomic::AtomicUsize::new(0);
+                let got: Result<Vec<Vec<u32>>> = n
+                    .jobs(pairs)
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|r| {
+                        self.job.check()?;
+                        let v = n.votes(&pairs[r.clone()], 0.8)?;
+                        tell((done.fetch_add(r.len(), std::sync::atomic::Ordering::Relaxed) + r.len()) as f64 / pairs.len() as f64);
+                        Ok(v)
+                    })
+                    .collect();
+                if let Ok(v) = got {
+                    return Ok(v.concat());
+                }
+                self.job.check()?;
+            }
+        }
+        Ok(self.run(pairs, 512, &tell)?.iter().map(|m| m.len() as u32).collect())
+    }
+    fn largest(&self, i: usize, few: usize) -> Vec<[u8; 128]> {
+        self.set.by_size[i].iter().take(few).map(|k| self.set.descriptors[i][*k as usize]).collect()
+    }
     fn few(&self) -> usize {
         // The fewer photos, the more details can be afforded.
         let n = self.set.shots.len();
@@ -121,11 +150,11 @@ impl<'a> Matcher<'a> {
         let pairs = if small {
             every
         } else {
-            let votes = self.run(&every, 512, &|f| self.job.progress("matching", 0.4 * f, "choosing which photos to compare".to_string()))?;
+            let votes = self.votes(&every)?;
             let mut lists: Vec<Vec<(usize, usize)>> = vec![vec![]; n];
-            for ((a, b), m) in every.iter().zip(&votes).filter(|x| !x.1.is_empty()) {
-                lists[*a].push((m.len(), *b));
-                lists[*b].push((m.len(), *a));
+            for ((a, b), m) in every.iter().zip(&votes).filter(|x| *x.1 > 0) {
+                lists[*a].push((*m as usize, *b));
+                lists[*b].push((*m as usize, *a));
             }
             let mut out: HashSet<(usize, usize)> = HashSet::new();
             for (i, l) in lists.iter_mut().enumerate() {

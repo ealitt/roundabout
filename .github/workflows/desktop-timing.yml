@@ -83,6 +83,7 @@ jobs:
           key: placing-${{ hashFiles('desktop/Cargo.lock') }}
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-apple-darwin
       - run: cargo build --release -p roundabout-engine --example place --target aarch64-apple-darwin
+      - run: cargo test --release -p roundabout-engine --lib --target aarch64-apple-darwin -- near flash
       - run: brew install ffmpeg
       - name: Times
         run: |
@@ -92,7 +93,7 @@ jobs:
             d=$PWD/sets/$s; mkdir -p $d
             if [ $s = drone ]; then ffmpeg -v error -i ../public/examples/drone/drone.mp4 -vf fps=5 -q:v 3 $d/%04d.jpg
             else cp ../public/examples/$s/*.jpg $d/; rm -f $d/cover.jpg; fi
-            for how in "flash" "gpu flash" "flash" "gpu flash"; do
-              echo "=== $s: $how"; $p $d 1600 5000 999 $how
+            for how in "none flash" "none gpu flash" "portable gpu flash" "none flash" "none gpu flash"; do
+              echo "=== $s: $how"; ROUNDABOUT_TUNING=${how%% *} $p $d 1600 5000 999 $how
             done
           done
