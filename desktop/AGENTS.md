@@ -44,6 +44,12 @@ For more points, pass `controls: {"again": 2}`: each second look measures every 
 what the others found as a guide. Every level has one, Extra has two. On a graphics card one adds
 about a fifth to "Measuring depth"; on the processor alone nearer half to the whole build.
 
+`controls: {"flash": true}` (command line: `--flash`) places all photos at once, the way of FlashSfM, in place of
+one after the other. Use it for many photos, or when "Placing the photos" takes long. The scan is built from
+somewhat fewer shared details, so leave it off for the finest result. If it places fewer than six of ten photos,
+the usual way takes over. The report's `placed_by` says which one it was. Compare `placed` when a scan
+has repeating patterns or few photos, where FlashSfM can lose some.
+
 ## Cleaning up
 
 `clean_scan` works on a finished scan, in seconds to a minute or two.

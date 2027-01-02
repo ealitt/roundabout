@@ -97,7 +97,7 @@ fn tools() -> Value {
             ("turntable".into(), json!({"type": "boolean", "description": "The object was turned and the camera stood still"})),
             ("remove_table".into(), json!({"type": "boolean", "default": true})),
             ("flat_base".into(), json!({"type": "boolean", "default": true, "description": "Close the underside flat, for printing"})),
-            ("controls".into(), json!({"type": "object", "description": "Advanced: values by control id, from list_controls"})),
+            ("controls".into(), json!({"type": "object", "description": "Advanced: values by control id, from list_controls. {\"flash\": true} places all photos at once, the way of FlashSfM"})),
             text("card", "auto, off, or a card's name from check_computer"),
         ], &["paths"], false, false),
         tool("wait_for_build", "Waits for a build to finish, up to a time, and says how far it is.", vec![text("build", "From start_build"), ("seconds".into(), json!({"type": "integer", "minimum": 0, "maximum": 50, "default": 40}))], &["build"], true, false),
@@ -407,7 +407,7 @@ fn report((e, s): &(Entry, Scan)) -> Value {
         "triangles": f.check.triangles, "photo_color": s.shape().1.is_some(),
         "cleaned": s.cleaned.as_ref().map(|c| json!({"did": c.done.words(s.longest_mm()), "how": c.done.how, "triangles_as_built": c.done.before, "four_sided": c.done.quads, "moved_share": c.done.moved, "moved_most_share": c.done.moved_most, "undo": "clean_scan with undo"})),
         "pictures": {"given": e.facts.given, "used": e.facts.used, "placed": e.facts.placed, "left_out": e.sorted},
-        "placed_share": (share * 100.0).round() / 100.0, "seconds": e.facts.seconds.round(), "worked_on": e.facts.device, "settings": e.settings, "advice": advice,
+        "placed_share": (share * 100.0).round() / 100.0, "seconds": e.facts.seconds.round(), "worked_on": e.facts.device, "placed_by": e.facts.placed_by.as_deref().unwrap_or("the usual way"), "settings": e.settings, "advice": advice,
     })
 }
 

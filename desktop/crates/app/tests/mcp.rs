@@ -67,11 +67,12 @@ fn an_agent_can_find_its_way() {
     if let Some(photos) = std::env::var_os("ROUNDABOUT_TEST_PHOTOS") {
         let photos = photos.to_string_lossy().into_owned();
         assert!(a.fine("check_media", json!({"paths": [photos]}))["sharp_photos"].as_u64().unwrap() > 20);
-        let b = a.fine("start_build", json!({"paths": [photos], "name": "Hound", "controls": {"frames": 40}}))["build"].clone();
+        let b = a.fine("start_build", json!({"paths": [photos], "name": "Hound", "controls": {"frames": 40, "flash": true}}))["build"].clone();
         a.refused("start_build", json!({"paths": [photos]}), "still running");
         let end = (0..6).map(|_| a.fine("wait_for_build", json!({"build": b}))).find(|r| r["state"] != "running").expect("still going");
         assert_eq!(end["state"], "ready", "{end}");
         let id = end["report"]["scan"].clone();
+        assert_eq!(end["report"]["placed_by"], "FlashSfM", "{end}");
         assert!(end["report"]["closed"] == true && end["report"]["placed_share"].as_f64().unwrap() > 0.8);
         assert_eq!(a.call("view_scan", json!({"scan": id}))["content"][0]["type"], "image");
         let sized = a.fine("edit_scan", json!({"scan": id, "length": {"axis": "z", "mm": 80}, "crop": {"min": [0, 0, 0.2], "max": [1, 1, 1]}}));

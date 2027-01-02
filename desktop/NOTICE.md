@@ -7,6 +7,10 @@ Roundabout for the desktop is Copyright (c) 2026 Eammon Littler, under the MIT l
 - Finding details, comparing pictures and the refinement of camera positions build on parts of
   [WebSfM](https://github.com/felixdahle/websfm), Copyright (c) 2026 Felix Dahle, MIT (`crates/solvers/LICENSE`).
 - The marching cubes tables come from the `poisson_reconstruction` crate, MIT or Apache 2.0 (`crates/solvers/cubes`).
+- Placing all photos at once is a port of [FlashSfM](https://github.com/harryzhangzhx/FlashSfM), Copyright 2026
+  Hao Xuan Zhang and Zhengbo Zou, Apache License 2.0 (`crates/engine/src/flash/LICENSE-APACHE`). It was rewritten in
+  Rust and changed so that it runs without an NVIDIA card; `crates/engine/src/flash/mod.rs` lists the changes. That
+  folder stays under the Apache License 2.0. InstantGS, which comes with FlashSfM, is not part of this.
 - Making a model lighter uses [meshoptimizer](https://github.com/zeux/meshoptimizer) by Arseny Kapoulkine, MIT, through the `meshopt` crate.
 - Even squares come from [quadrs](https://github.com/vidstige/quadrs), MIT, which follows
   [Instant Meshes](https://github.com/wjakob/instant-meshes) by Wenzel Jakob and others, BSD 3-Clause.

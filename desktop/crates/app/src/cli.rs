@@ -26,6 +26,7 @@ roundabout-cli build FILES...     Build a model from photos, folders or videos
                                   more spots; --not-at marks spots that are not the object
     --cut-words \"red mug\"         Cut out what the words say, with SAM 3 (see models)
     --turntable                   The object was turned and the camera stood still
+    --flash                       Place all photos at once, the way of FlashSfM. Quicker
     --keep-table                  Don't remove the surface it stands on
     --open-base                   Don't close the underside flat
     --length AXIS=MM              Real size along x, y or z
@@ -83,7 +84,7 @@ struct Args {
     words: Vec<String>,
     flags: Vec<(String, String)>,
 }
-const BARE: [&str; 7] = ["undo", "json", "turntable", "keep-table", "open-base", "all", "help"];
+const BARE: [&str; 8] = ["flash", "undo", "json", "turntable", "keep-table", "open-base", "all", "help"];
 fn parse(args: Vec<String>) -> Result<Args> {
     let mut a = Args { words: vec![], flags: vec![] };
     let mut it = args.into_iter();
@@ -379,7 +380,7 @@ pub fn inputs(paths: &[PathBuf], part: Range, rate: Option<f64>) -> Result<Vec<I
 }
 
 fn build(a: Args) -> Result<()> {
-    a.only(&["quality", "out", "name", "trim", "fps", "cut", "cut-at", "not-at", "cut-words", "turntable", "keep-table", "open-base", "length", "set", "card", "json"])?;
+    a.only(&["quality", "out", "name", "trim", "fps", "cut", "cut-at", "not-at", "cut-words", "turntable", "flash", "keep-table", "open-base", "length", "set", "card", "json"])?;
     let part = a.one("trim").map(range).transpose()?.unwrap_or_default();
     let rate = a.one("fps").map(|v| v.parse::<f64>().ok().filter(|v| *v > 0.0).context("--fps needs a number above 0")).transpose()?;
     let inputs = inputs(&a.words.iter().map(PathBuf::from).collect::<Vec<_>>(), part, rate)?;
@@ -407,6 +408,9 @@ fn build(a: Args) -> Result<()> {
     } else {
         a.one("cut").map(|v| if v == "auto" { Ok(Hint::Auto) } else { bail!("--cut takes auto. Use --cut-at or --cut-words for more") }).transpose()?
     };
+    if a.has("flash") {
+        own.insert("flash".into(), true.into());
+    }
     let settings = Settings { quality: a.one("quality").unwrap_or("preview").into(), own, remove_table: !a.has("keep-table"), flat_base: !a.has("open-base"), cut, turntable: a.has("turntable") };
     let length = a.one("length").map(|l| -> Result<(usize, f64)> {
         let (axis, mm) = l.split_once('=').context("Write it as --length z=120")?;

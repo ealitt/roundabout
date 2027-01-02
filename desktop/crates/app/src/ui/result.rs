@@ -316,6 +316,9 @@ impl App {
             theme::heading(ui, "Details");
             let f = &o.entry.facts;
             let mut rows = vec![("Worked on".to_string(), f.device.clone()), ("Pictures measured for depth".into(), f.measured.to_string()), ("Points".into(), count(f.points)), ("Closed".into(), if f.closed { "yes" } else { "no" }.into())];
+            if let Some(by) = &f.placed_by {
+                rows.insert(1, ("Photos placed by".into(), by.clone()));
+            }
             let s = &o.entry.sorted;
             if s.blurry + s.still + s.exposure > 0 {
                 rows.push(("Left out".into(), format!("{} blurry, {} still, {} badly lit", s.blurry, s.still, s.exposure)));

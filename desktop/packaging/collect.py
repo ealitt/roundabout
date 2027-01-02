@@ -56,6 +56,8 @@ desktop = here.parent
 for f, to in (
     (root / 'LICENSE', 'Roundabout-LICENSE.txt'),
     (desktop / 'NOTICE.md', 'NOTICE.md'),
+    (desktop / 'crates/engine/src/flash/LICENSE-APACHE', 'FlashSfM-LICENSE.txt'),
+    (desktop / 'crates/engine/src/flash/NOTICE', 'FlashSfM-NOTICE.txt'),
     (desktop / 'crates/solvers/LICENSE', 'WebSfM-LICENSE.txt'),
     (desktop / 'crates/solvers/cubes/LICENSE', 'poisson_reconstruction-LICENSE.txt'),
     (desktop / 'assets/APACHE-2.0.txt', 'SAM-2-Apache-2.0.txt'),

@@ -31,6 +31,8 @@ pub struct Level {
     pub contrast: f32,
     pub compare: Compare,
     pub partners: usize,
+    /// Place all photos at once, FlashSfM's way, in place of one after the other.
+    pub flash: bool,
     /// Long side of a depth picture, photos compared for each, sweeps.
     pub depth_side: u32,
     pub sources: usize,
@@ -65,6 +67,7 @@ const BASE: Level = Level {
     contrast: 0.01,
     compare: Compare::Auto,
     partners: 28,
+    flash: false,
     depth_side: 400,
     sources: 4,
     sweeps: 3,
@@ -125,6 +128,7 @@ pub const LEVERS: &[Lever] = &[
     Lever { id: "frames", group: VIDEO, label: "Photos or frames to use", about: "More close gaps. Fewer build faster.", kind: number(20.0, 600.0, 10.0, ""), get: |l| json!(l.frames), set: |l, v| l.frames = n(v) as usize },
     Lever { id: "candidates", group: VIDEO, label: "Frames looked at for each one kept", about: "The sharpest of each group stays. More finds sharper ones and reads the video more slowly.", kind: number(1.0, 20.0, 1.0, ""), get: |l| json!(l.oversample), set: |l, v| l.oversample = n(v) },
     Lever { id: "strict", group: VIDEO, label: "Leave out blurry pictures", about: "0 keeps all of them. Higher drops more, video frames and photos alike.", kind: number(0.0, 1.6, 0.1, ""), get: |l| json!(l.strict), set: |l, v| l.strict = n(v) },
+    Lever { id: "flash", group: PLACE, label: "Place all photos at once (FlashSfM)", about: "Quicker. It compares fewer details and chooses by itself which photos to compare. If too few photos find their place, the usual way takes over.", kind: Kind::Toggle, get: |l| json!(l.flash), set: |l, v| l.flash = v.as_bool().unwrap_or(l.flash) },
     Lever { id: "side", group: PLACE, label: "Photo size for finding details", about: "Larger finds more to follow and takes longer.", kind: number(600.0, 6400.0, 200.0, "px"), get: |l| json!(l.side), set: |l, v| l.side = n(v) as u32 },
     Lever { id: "points", group: PLACE, label: "Details per photo", about: "Raise it when too few photos are placed.", kind: number(1000.0, 40000.0, 500.0, ""), get: |l| json!(l.points), set: |l, v| l.points = n(v) as usize },
     Lever { id: "faint", group: PLACE, label: "Faint detail", about: "Higher also follows weak marks, as on plain or smooth objects.", kind: number(1.0, 5.0, 1.0, ""), get: |l| json!(FAINT.iter().position(|f| *f == l.contrast).unwrap_or(3)), set: |l, v| l.contrast = FAINT[(n(v) as usize).clamp(1, 5)] },

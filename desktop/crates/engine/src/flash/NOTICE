@@ -1,0 +1,5 @@
+FlashSfM
+Copyright 2026 Hao Xuan Zhang, Zhengbo Zou
+
+The files in this folder are a port of FlashSfM, github.com/harryzhangzhx/FlashSfM,
+under the Apache License 2.0 (LICENSE-APACHE), changed as the top of mod.rs says.

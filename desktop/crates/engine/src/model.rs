@@ -67,6 +67,9 @@ pub struct Facts {
     /// The share of the surface that no photo measured.
     #[serde(default)]
     pub guessed: f64,
+    /// How the photos found their place, where it was not the usual way.
+    #[serde(default)]
+    pub placed_by: Option<String>,
 }
 impl Facts {
     /// Said when a good part of the surface is only a guess. With a cut-out, the outlines shape it.

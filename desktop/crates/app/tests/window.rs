@@ -113,6 +113,16 @@ fn the_way_from_photos_to_a_model() {
     h.get_by_label("Advanced").click();
     h.run_steps(3);
     shot(&mut h, "4-setup-advanced");
+    for on in [true, false] {
+        h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Place all photos at once (FlashSfM)").scroll_to_me();
+        h.run_steps(4);
+        h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Place all photos at once (FlashSfM)").click();
+        h.run_steps(3);
+        assert_eq!(h.state().settings.own.get("flash"), on.then_some(&serde_json::Value::Bool(true)));
+        if on {
+            shot(&mut h, "4-setup-flash");
+        }
+    }
     h.get_by_label("Basic").click();
     h.run_steps(2);
 

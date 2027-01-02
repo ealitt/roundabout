@@ -370,6 +370,29 @@ pub fn place(shots: &[Shot], pairs: &[Pair], job: &Job) -> anyhow::Result<Model>
     Ok(best)
 }
 
+/// Goes on from photos that were placed all at once: the full lens, more points, and the
+/// photos that were left out, one at a time.
+pub fn go_on(shots: &[Shot], pairs: &[Pair], poses: Vec<Option<Pose>>, lenses: Vec<Lens>, points: Vec<Point>, job: &Job) -> anyhow::Result<Model> {
+    let links = Links::new(shots, pairs);
+    let mut g = Grower::new(shots, pairs, &links, job);
+    (g.poses, g.lenses) = (poses, lenses);
+    let (of, all) = (&g.lenses, shots);
+    g.straight.par_iter_mut().enumerate().for_each(|(i, s)| {
+        for (x, f) in s.iter_mut().zip(&all[i].features) {
+            *x = of[i].straight(f[0] as f64, f[1] as f64);
+        }
+    });
+    for p in points {
+        g.add_point(p.at, p.views.into_iter());
+    }
+    g.report();
+    g.settle(1);
+    if g.placed() < shots.len() {
+        g.grow()?;
+    }
+    Ok(g.finish())
+}
+
 // ── The two photos to start from ────────────────────────────────────────────────
 struct Seed {
     a: usize,
@@ -1106,12 +1129,11 @@ pub fn snapshot(poses: &[Option<Pose>], points: impl Iterator<Item = (V3, [u8; 3
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Cameras on a ring around a bumpy ball, with noise and wrong matches.
-    #[test]
-    fn places_a_ring_of_photos() {
+    pub fn ring() -> (Vec<Shot>, Vec<Pair>, Vec<Pose>, Lens) {
         let mut rng = Rng(3);
         let pts: Vec<V3> = (0..900)
             .map(|_| {
@@ -1168,7 +1190,11 @@ mod tests {
                 pairs.push(Pair { a, b, matches, flat: 0.2, weak: false });
             }
         }
-        let m = place(&shots, &pairs, &Job::quiet()).unwrap();
+        (shots, pairs, poses, truth)
+    }
+    /// The photos stand where they stood, apart from the common scale.
+    pub fn as_it_was(m: &Model, poses: &[Pose], truth: &Lens) {
+        let n = poses.len();
         assert_eq!(m.placed(), n);
         assert!((m.lenses[0].f / truth.f - 1.0).abs() < 0.01, "focal {} for {}", m.lenses[0].f, truth.f);
         // Distances between cameras, after taking the common scale out.
@@ -1179,5 +1205,10 @@ mod tests {
             let got = k * norm(&sub(&c[a], &c[(a + 5) % n]));
             assert!((want - got).abs() < 0.05, "{a}: {got} for {want}");
         }
+    }
+    #[test]
+    fn places_a_ring_of_photos() {
+        let (shots, pairs, poses, truth) = ring();
+        as_it_was(&place(&shots, &pairs, &Job::quiet()).unwrap(), &poses, &truth);
     }
 }

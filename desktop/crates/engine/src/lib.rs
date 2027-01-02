@@ -8,6 +8,7 @@ pub mod essential;
 pub mod export;
 pub mod features;
 pub mod ffmpeg;
+pub mod flash;
 pub mod fuse;
 pub mod gpu;
 pub mod job;

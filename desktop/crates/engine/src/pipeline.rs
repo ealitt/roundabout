@@ -10,7 +10,7 @@ use crate::quality::{self, Level, Own, Paint};
 use crate::segment::{self, Hint};
 use crate::sharp::{self, Why};
 use crate::views::{self, Cam, Focus};
-use crate::{carve, features, matches, object, paint, sfm, solid};
+use crate::{carve, features, flash, matches, object, paint, sfm, solid};
 use anyhow::Result;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -229,22 +229,41 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
     if photos.len() < 3 {
         return Err(trouble("too-few", ""));
     }
-    let mut pairs = job.step("matching", || matches::match_all(&set, level.compare, Some(level.partners), gpu, job))?;
-    let mut model = job.step("placing", || sfm::place(&set.shots, &pairs, job));
-    // Too few of them found a place: more and fainter details, every pair compared.
     let few = |m: &Result<sfm::Model>| m.as_ref().map_or(0, |m| m.placed()) * 10 < photos.len() * 6;
+    let mut placed_by = None;
+    let mut model = Err(anyhow::anyhow!("not tried"));
+    if level.flash {
+        let matcher = flash::Matcher::new(&set, gpu, job);
+        model = job.step("matching", || matcher.first()).and_then(|m| job.step("placing", || flash::place(&set, m, &matcher, job)));
+        job.check()?;
+        let had = model.as_ref().map_or(0, |m| m.placed());
+        if few(&model) {
+            job.log(format!("FlashSfM placed {had} of {}, so the usual way takes over", photos.len()));
+        }
+        placed_by = Some("FlashSfM".to_string());
+    }
+    if few(&model) {
+        let pairs = job.step("matching", || matches::match_all(&set, level.compare, Some(level.partners), gpu, job))?;
+        let usual = job.step("placing", || sfm::place(&set.shots, &pairs, job));
+        let had = model.as_ref().map_or(0, |m| m.placed());
+        if had <= usual.as_ref().map_or(0, |m| m.placed()) {
+            placed_by = level.flash.then(|| format!("the usual way, since FlashSfM placed {had} of {}", photos.len()));
+            model = usual;
+        }
+    }
+    // Too few of them found a place: more and fainter details, every pair compared.
     if few(&model) && !job.cancelled() && photos.len() <= 250 {
         let had = model.as_ref().map_or(0, |m| m.placed());
         job.log(format!("{had} of {} placed, once more with fainter details and every pair", photos.len()));
         let again = job.step("features", || features::find_all(&photos, (level.side * 4 / 3).max(1600), level.points * 2, level.contrast * 0.5, gpu, job)).and_then(|s| {
             let p = job.step("matching", || matches::match_all(&s, matches::Compare::Every, None, gpu, job))?;
             let m = job.step("placing", || sfm::place(&s.shots, &p, job))?;
-            Ok((s, p, m))
+            Ok((s, m))
         });
         match again {
-            Ok((s, p, m)) if m.placed() > had => {
+            Ok((s, m)) if m.placed() > had => {
                 set.shots = s.shots;
-                pairs = p;
+                placed_by = level.flash.then(|| format!("the usual way with every pair compared, since {had} of {} were placed before", photos.len()));
                 model = Ok(m);
             }
             Err(e) if job.cancelled() => return Err(e),
@@ -252,7 +271,6 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
         }
     }
     let model = model?;
-    drop(pairs);
     if let Some(g) = gpu {
         g.tidy();
     }
@@ -370,6 +388,7 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
         closed: check.closed,
         device,
         cut_missed: missed,
+        placed_by,
         moved: through > MOVED,
         guessed,
     };
