@@ -80,7 +80,8 @@ Comparing and placing the photos, on four processor cores:
 | Drone video, 79 frames | 2 s | 3 s | 79 and 78 |
 | Drone video, 198 frames | 11 s | 62 s | 198 and 198 |
 
-The other steps take as long as before, so a small set is done only a few seconds earlier. Finished models came
+On an Apple silicon Mac these two steps took 7 seconds in place of 16 to 20 for the hound at Medium, and the whole
+build 65 in place of 80 to 88. The other steps take as long as before. Finished models came
 out the same to the eye. The hound and the pot had about a third fewer shared points between the photos.
 
 Its authors say that it can lose photos where few overlap or parts look alike. When fewer than six of ten
