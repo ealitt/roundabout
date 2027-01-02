@@ -364,6 +364,11 @@ pub fn two_view(v: &[[f64; 4]], gate: f64, tries: usize, seed: u32) -> Option<Vi
             break;
         }
     }
+    Some(judge(v, gate, r, t))
+}
+
+/// Which matches agree with this turn and direction, and how well.
+pub fn judge(v: &[[f64; 4]], gate: f64, r: M3, t: V3) -> View {
     let e = essential(&r, &t);
     let (mut count, mut angle, mut score) = (0, 0.0, 0.0);
     let fits: Vec<bool> = v
@@ -385,15 +390,17 @@ pub fn two_view(v: &[[f64; 4]], gate: f64, tries: usize, seed: u32) -> Option<Vi
             ok
         })
         .collect();
-    Some(View { r, t, fits, count, score, angle: angle / count.max(1) as f64 })
+    View { r, t, fits, count, score, angle: angle / count.max(1) as f64 }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpu;
 
     #[test]
     fn finds_the_second_photo_among_wrong_matches() {
+        let card = gpu::Gpu::open(true);
         let mut g = Rng(5);
         for turn in [0.1, 0.5, 1.0] {
             let r = rodrigues(&[0.1, turn, -0.05]);
@@ -408,10 +415,19 @@ mod tests {
                     [p[0] / p[2], p[1] / p[2], q[0] / q[2] + off(&mut g), q[1] / q[2] + off(&mut g)]
                 })
                 .collect();
-            let f = two_view(&v, 1e-6, 256, 7).unwrap();
+            let mut all = vec![two_view(&v, 1e-6, 256, 7).unwrap()];
+            if let Some(g) = &card {
+                // The same pair four times, as seen through a bent lens of half the length.
+                let bend = |x: f64, y: f64| { let s = (0..30).fold(1.0, |s, _| 1.0 - 0.08 * (x * x + y * y) * s * s); [x * s * 0.5, y * s * 0.5] };
+                let points: Vec<[f32; 4]> = v.iter().map(|p| { let (a, b) = (bend(p[0], p[1]), bend(p[2], p[3])); [a[0], a[1], b[0], b[1]].map(|x| x as f32) }).collect();
+                let jobs: Vec<_> = (0..4).map(|k| gpu::pairs::Job { first: 0, n: 300, seed: k, tries: 2, f: 0.5, bends: [-0.32; 2], gate: 1e-6 }).collect();
+                all.extend(gpu::pairs::search(g, &points, &jobs).unwrap().into_iter().map(|s| judge(&v, 1e-6, s.r, s.t)));
+            }
+            for f in all {
             let way = unit(&t);
             assert!((190..215).contains(&f.count) && dot(&f.t, &way) > 0.9995, "{turn}: {} {:?} {way:?}", f.count, f.t);
             assert!((0..3).all(|i| norm(&sub(&f.r[i], &r[i])) < 2e-3), "{turn}");
+            }
         }
     }
 }

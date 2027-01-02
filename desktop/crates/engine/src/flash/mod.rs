@@ -20,14 +20,14 @@ pub mod graph;
 pub mod pair;
 
 use crate::features::Set;
-use crate::gpu::{near::Near, Gpu};
+use crate::gpu::{near::Near, pairs, Gpu};
 use crate::job::{trouble, Job};
 use crate::matches::compare;
 use crate::math::*;
 use crate::sfm::{self, Lens, Model, Pair, Point, Pose, Shot};
 use anyhow::Result;
 use bundle::{adjust, check, triangulate, Cameras, How, Tracks};
-use pair::{two_view, View};
+use pair::{judge, two_view, View};
 use rayon::prelude::*;
 use std::collections::HashSet;
 
@@ -189,9 +189,10 @@ struct Scene<'a> {
     known: bool,
     /// Half of each photo's long side: the bend is counted over it while the focal length is open.
     half: Vec<f64>,
+    gpu: Option<&'a Gpu>,
 }
 impl<'a> Scene<'a> {
-    fn new(shots: &'a [Shot]) -> Self {
+    fn new(shots: &'a [Shot], gpu: Option<&'a Gpu>) -> Self {
         let mut names: Vec<usize> = shots.iter().map(|s| s.lens).collect();
         names.sort_unstable();
         names.dedup();
@@ -199,7 +200,36 @@ impl<'a> Scene<'a> {
         let known = shots.iter().all(|s| s.focal_known);
         // With any of them open, all start from the same share of their size.
         let guess = shots.iter().map(|s| s.w.max(s.h) * if known { s.focal } else { 1.0 }).collect();
-        Scene { shots, mid: shots.iter().map(|s| [s.w / 2.0, s.h / 2.0]).collect(), of, guess, known, half: shots.iter().map(|s| s.w.max(s.h) / 2.0).collect() }
+        Scene { shots, mid: shots.iter().map(|s| [s.w / 2.0, s.h / 2.0]).collect(), of, guess, known, half: shots.iter().map(|s| s.w.max(s.h) / 2.0).collect(), gpu }
+    }
+    /// Matches as the graphics card takes them: from the middles, over each photo's guess.
+    fn points(&self, raws: &[&Raw]) -> Vec<[f32; 4]> {
+        let one = |p: usize, k: u32| { let x = self.shots[p].features[k as usize]; [0, 1].map(|i| ((x[i] as f64 - self.mid[p][i]) / self.guess[p]) as f32) };
+        raws.iter().flat_map(|r| r.matches.iter().map(|m| { let (a, b) = (one(r.a, m[0]), one(r.b, m[1])); [a[0], a[1], b[0], b[1]] })).collect()
+    }
+    fn job(&self, r: &Raw, first: usize, f: f64, bend: f64, tries: u32, seed: u32) -> pairs::Job {
+        let over = |p: usize| (bend * (self.guess[p] / self.half[p]).powi(2)) as f32;
+        let px = 2.0 / (f * (self.guess[r.a] + self.guess[r.b]));
+        pairs::Job { first: first as u32, n: r.matches.len() as u32, seed, tries, f: f as f32, bends: [over(r.a), over(r.b)], gate: (GATE * px).powi(2) as f32 }
+    }
+    /// Looks at all pairs: on the graphics card where there is one, on the cores otherwise.
+    fn verify_all(&self, raws: &[Raw], f: f64, bend: f64, job: &Job) -> Result<Vec<Link>> {
+        let good: Vec<&Raw> = raws.iter().filter(|r| r.matches.len() >= 16).collect();
+        if let Some(g) = self.gpu.filter(|g| g.alive()) {
+            let mut at = 0;
+            let jobs: Vec<_> = good.iter().map(|r| { at += r.matches.len(); self.job(r, at - r.matches.len(), f, bend, (TRIES / 128) as u32, (r.a * 7919 + r.b) as u32) }).collect();
+            if let Ok(stands) = pairs::search(g, &self.points(&good), &jobs) {
+                job.check()?;
+                // The chip says how the photos stand; which matches agree is settled in long numbers.
+                let all: Vec<Option<Link>> = good.par_iter().zip(&stands).map(|(r, s)| if s.count < LEAST / 2 { None } else { let (v, px) = self.rays(r, f, bend); self.link((*r).clone(), judge(&v, (GATE * px).powi(2), s.r, s.t)) }).collect();
+                return Ok(all.into_iter().flatten().collect());
+            }
+        }
+        let all: Vec<Option<Link>> = good.par_iter().map(|r| { job.check()?; Ok(self.verify((*r).clone(), f, bend)) }).collect::<Result<_>>()?;
+        Ok(all.into_iter().flatten().collect())
+    }
+    fn link(&self, raw: Raw, view: View) -> Option<Link> {
+        (view.count >= LEAST && view.count * 4 > raw.matches.len()).then_some(Link { a: raw.a, b: raw.b, matches: raw.matches, view })
     }
     /// One ray of a photo, over its focal length.
     fn ray(&self, p: usize, k: u32, f: f64, bend: f64) -> [f64; 2] {
@@ -216,7 +246,7 @@ impl<'a> Scene<'a> {
     fn verify(&self, raw: Raw, f: f64, bend: f64) -> Option<Link> {
         let (v, px) = self.rays(&raw, f, bend);
         let view = two_view(&v, (GATE * px).powi(2), TRIES, (raw.a * 7919 + raw.b) as u32)?;
-        (view.count >= LEAST && view.count * 4 > raw.matches.len()).then_some(Link { a: raw.a, b: raw.b, matches: raw.matches, view })
+        self.link(raw, view)
     }
     /// The focal length, as a share of each photo's guess, and the bend for which most
     /// matches find an explanation.
@@ -236,6 +266,14 @@ impl<'a> Scene<'a> {
         let some = |n: usize| -> Vec<&Raw> { let n = n.min(order.len()); (0..n).map(|k| order[k * (order.len() - 1) / (n - 1).max(1)]).collect() };
         let score = |ways: &[(f64, f64)], n: usize| -> Result<Vec<f64>> {
             let list = some(n);
+            if let Some(g) = self.gpu.filter(|g| g.alive()) {
+                let first: Vec<usize> = list.iter().scan(0, |at, r| { *at += r.matches.len(); Some(*at - r.matches.len()) }).collect();
+                let jobs: Vec<_> = ways.iter().flat_map(|w| list.iter().zip(&first).enumerate().map(move |(k, (r, at))| self.job(r, *at, w.0, w.1, 1, k as u32 + 1))).collect();
+                if let Ok(s) = pairs::search(g, &self.points(&list), &jobs) {
+                    return Ok(s.chunks(list.len()).map(|s| s.iter().zip(&list).map(|(s, r)| s.score / r.matches.len() as f64).sum()).collect());
+                }
+                job.check()?;
+            }
             let jobs: Vec<(usize, usize)> = (0..ways.len()).flat_map(|w| (0..list.len()).map(move |k| (w, k))).collect();
             let got: Vec<(usize, f64)> = jobs
                 .into_par_iter()
@@ -293,13 +331,15 @@ fn level(c: &mut [V3], held: &[bool]) {
 
 /// Where each photo was taken and the points they share, from all pairs at once.
 pub fn place(set: &Set, raws: Vec<Raw>, m: &Matcher, job: &Job) -> Result<Model> {
-    let scene = Scene::new(&set.shots);
+    let scene = Scene::new(&set.shots, m.gpu);
     let t = std::time::Instant::now();
     let tell = |f: f64, what: &str| job.progress("cameras", f, what.to_string());
     tell(0.05, "finding the lens");
+    let mut clock = Clock::new(job);
     let mut raws = raws;
     raws.retain(|r| r.matches.len() >= 16);
     let (mut f, mut bend) = scene.lens(&raws, job)?;
+    clock.lap("finding the lens");
     job.log(format!("FlashSfM: focal length {:.3} of the long side, bend {bend:.3}, after {:.1} s", f * if scene.known { set.shots[0].focal } else { 1.0 }, t.elapsed().as_secs_f64()));
     let mut out = None;
     for again in 0..3 {
@@ -334,7 +374,7 @@ pub fn place(set: &Set, raws: Vec<Raw>, m: &Matcher, job: &Job) -> Result<Model>
             Pair { a: l.a, b: l.b, matches, flat: 0.0, weak: false }
         })
         .collect();
-    let mut clock = Clock::new(job);
+    clock.last = std::time::Instant::now();
     let out = sfm::go_on(&set.shots, &pairs, poses, lenses, points, job)?;
     clock.lap("the finish");
     job.log(format!("{} of {n} photos placed in {:.1} s, {} points, {:.2} px off", out.placed(), t.elapsed().as_secs_f64(), out.points.len(), out.error));
@@ -350,10 +390,7 @@ enum Found {
 fn geometry(scene: &Scene, raws: &mut Vec<Raw>, m: &Matcher, f: f64, bend: f64, again: usize, job: &Job) -> Result<Found> {
     let n = scene.shots.len();
     let tell = |f: f64, what: &str| job.progress("cameras", f, what.to_string());
-    let verify = |r: &[Raw]| -> Result<Vec<Link>> {
-        let v: Vec<Option<Link>> = r.par_iter().map(|r| { job.check()?; Ok(scene.verify(r.clone(), f, bend)) }).collect::<Result<_>>()?;
-        Ok(v.into_iter().flatten().collect())
-    };
+    let verify = |r: &[Raw]| scene.verify_all(r, f, bend, job);
     tell(0.2, "checking the pairs");
     let mut clock = Clock::new(job);
     let mut links = verify(raws)?;

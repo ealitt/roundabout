@@ -8,6 +8,7 @@
 pub mod depth;
 pub mod matcher;
 pub mod near;
+pub mod pairs;
 pub mod sift;
 
 use anyhow::{anyhow, bail, Result};
@@ -91,6 +92,7 @@ pub struct Gpu {
     sift: OnceLock<Option<sift::Pipes>>,
     matcher: OnceLock<Option<matcher::Pipes>>,
     near: OnceLock<Option<near::Pipes>>,
+    pairs: OnceLock<Option<pairs::Pipes>>,
     /// By the size of the window, its step, the way to sweep, and the photos compared.
     depth: Mutex<HashMap<(i32, i32, bool, usize, bool), Arc<OnceLock<Option<depth::Pipes>>>>>,
 }
@@ -208,7 +210,11 @@ impl Gpu {
             g.store(true, Ordering::Relaxed)
         });
         // Errors are read where they happen; one that slips through must not end the app.
-        device.on_uncaptured_error(Arc::new(|e| crate::log::note(format!("GRAPHICS CARD: {e}"))));
+        device.on_uncaptured_error(Arc::new(|e| {
+            #[cfg(test)]
+            println!("{e}");
+            crate::log::note(format!("GRAPHICS CARD: {e}"))
+        }));
         let i = a.get_info();
         crate::log::note(format!("graphics card: {} through {:?}, {} {}, pieces of {} MB at most", i.name, i.backend, i.driver, i.driver_info, want.max_buffer_size >> 20));
         Ok(Gpu {
@@ -223,6 +229,7 @@ impl Gpu {
             sift: OnceLock::new(),
             matcher: OnceLock::new(),
             near: OnceLock::new(),
+            pairs: OnceLock::new(),
             depth: Mutex::default(),
         })
     }

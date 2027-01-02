@@ -83,7 +83,7 @@ jobs:
           key: placing-${{ hashFiles('desktop/Cargo.lock') }}
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-apple-darwin
       - run: cargo build --release -p roundabout-engine --example place --target aarch64-apple-darwin
-      - run: cargo test --release -p roundabout-engine --lib --target aarch64-apple-darwin -- near flash
+      - run: 'cargo test --release -p roundabout-engine --lib --target aarch64-apple-darwin -- near flash::'
       - run: brew install ffmpeg
       - name: Times
         run: |
