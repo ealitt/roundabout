@@ -10,6 +10,9 @@ on:
       mac:
         description: Which Mac (macos-15 often has none free)
         default: macos-26
+      before:
+        description: 'Beside these sets, also time this older commit'
+        default: ''
       sets:
         description: 'Time only how the photos are placed, on these example sets (hound pot drone), part by part'
         default: ''
@@ -74,15 +77,23 @@ jobs:
       CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: -C target-cpu=apple-m1
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             desktop/target
-          key: placing-${{ hashFiles('desktop/Cargo.lock') }}
+            before/desktop/target
+          key: placing2-${{ hashFiles('desktop/Cargo.lock') }}
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-apple-darwin
       - run: cargo build --release -p roundabout-engine --example place --example chip --target aarch64-apple-darwin
+      # The version to compare with, built beside it.
+      - if: inputs.before != ''
+        run: |
+          git worktree add ../before ${{ inputs.before }}
+          cd ../before/desktop && cargo build --release -p roundabout-engine --example place --target aarch64-apple-darwin
       - run: 'cargo test --release -p roundabout-engine --lib --target aarch64-apple-darwin -- near flash::'
         if: inputs.sets != 'chip'
       - run: brew install ffmpeg
@@ -96,7 +107,11 @@ jobs:
             d=$PWD/sets/$s; mkdir -p $d
             if [ $s = drone ]; then ffmpeg -v error -i ../public/examples/drone/drone.mp4 -vf fps=5 -q:v 3 $d/%04d.jpg
             else cp ../public/examples/$s/*.jpg $d/; rm -f $d/cover.jpg; fi
-            for how in "none flash" "none gpu flash" "portable gpu flash" "none flash" "none gpu flash"; do
-              echo "=== $s: $how"; ROUNDABOUT_TUNING=${how%% *} $p $d 1600 5000 999 $how
+            for turn in 1 2; do
+              for how in "gpu flash" flash; do
+                if [ -n '${{ inputs.before }}' ]; then echo "=== $s, before: $how"; ../before/desktop/$p $d 1600 5000 999 $how; fi
+                echo "=== $s, now: $how"; $p $d 1600 5000 999 $how
+              done
             done
+          done
           done

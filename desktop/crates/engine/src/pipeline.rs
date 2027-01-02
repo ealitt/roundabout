@@ -215,7 +215,15 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
         photos = p;
         ready_masks = Some(m);
     }
-    let mut set = job.step("features", || features::find_all(&photos, level.side, level.points, level.contrast, gpu, job))?;
+    let mut set = job.step("features", || {
+        std::thread::scope(|s| {
+            if let Some(g) = gpu.filter(|_| level.flash) {
+                let n = photos.len();
+                s.spawn(move || flash::warm(g, n));
+            }
+            features::find_all(&photos, level.side, level.points, level.contrast, gpu, job)
+        })
+    })?;
     // Photos that are far blurrier than the rest do harm in every later step.
     let stay = sharp::pick_photos(&set.sharp, level.strict);
     let go = stay.iter().filter(|s| !**s).count();

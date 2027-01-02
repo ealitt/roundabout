@@ -30,5 +30,6 @@ pub mod segment;
 pub mod sfm;
 pub mod sharp;
 pub mod solid;
+pub mod splat;
 pub mod table;
 pub mod views;

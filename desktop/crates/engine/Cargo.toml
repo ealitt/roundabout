@@ -33,6 +33,8 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 delaunator = "1.1.0"
 meshopt = "0.7.0"
 quadrs = "1.0.0"
+ruzstd = "0.9"
+flate2 = "1"
 
 [lints]
 workspace = true

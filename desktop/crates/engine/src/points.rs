@@ -4,10 +4,9 @@ use crate::export::write;
 use crate::fuse::Cloud;
 use crate::math::Rng;
 use crate::model::Scan;
-use crate::solid::{bounds, normals, Mesh};
+use crate::solid::{bounds, normals, Map, Mesh};
 use anyhow::{bail, Result};
 use rayon::prelude::*;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// (ending, name, what it is good for)
@@ -121,8 +120,8 @@ fn unit(v: [f32; 3]) -> [f32; 3] {
     v.map(|x| x / l)
 }
 fn welded(pos: &[[f32; 3]], tri: &[[u32; 3]]) -> Vec<[f32; 3]> {
-    let mut first: HashMap<[u32; 3], u32> = HashMap::with_capacity(pos.len());
-    let to: Vec<u32> = pos.iter().enumerate().map(|(i, p)| *first.entry(p.map(f32::to_bits)).or_insert(i as u32)).collect();
+    let mut first: Map<u128, u32> = Map::default();
+    let to: Vec<u32> = pos.iter().enumerate().map(|(i, p)| *first.entry(p.iter().fold(0, |k, v| k << 32 | v.to_bits() as u128)).or_insert(i as u32)).collect();
     let n = normals(&Mesh { pos: pos.to_vec(), col: vec![], tri: tri.iter().map(|t| t.map(|i| to[i as usize])).collect() });
     to.iter().map(|i| n[*i as usize]).collect()
 }
@@ -147,7 +146,7 @@ pub fn thin(all: &Cloud, count: usize) -> Cloud {
     let mut best = spaced(&all.pos, &order, lo, r);
     for _ in 0..9 {
         let n = best.len() as f32 / count as f32;
-        if (0.97..=1.03).contains(&n) {
+        if (0.95..=1.05).contains(&n) {
             break;
         }
         if n > 1.0 { low = low.max(r) } else { high = high.min(r) }
@@ -155,7 +154,7 @@ pub fn thin(all: &Cloud, count: usize) -> Cloud {
         r = if next > low && next < high { next } else { (low + high) / 2.0 };
         best = spaced(&all.pos, &order, lo, r);
     }
-    best.truncate((count as f64 * 1.03) as usize + 1);
+    best.truncate((count as f64 * 1.05) as usize + 1);
     best.sort_unstable();
     pick(all, &best)
 }
@@ -165,53 +164,32 @@ pub fn pick(all: &Cloud, which: &[u32]) -> Cloud {
 }
 /// Points no two of which are closer than `r`.
 fn spaced(pos: &[[f32; 3]], order: &[u32], lo: [f32; 3], r: f32) -> Vec<u32> {
-    // Cells so small that each holds one point at most.
-    let cell = (r / 3f32.sqrt()).max(1e-12);
-    let mut taken: HashMap<[i32; 3], u32, Quick> = HashMap::default();
-    let mut out = vec![];
+    let cell = r.max(1e-12);
+    // The last point taken in each cell, and for each point the one taken before it there.
+    let mut last: Map<u64, u32> = Map::default();
+    let mut before: Vec<u32> = vec![];
+    let mut out: Vec<u32> = vec![];
+    let key = |c: [i64; 3]| ((c[0] as u64) << 42) | ((c[1] as u64) << 21) | c[2] as u64;
     'next: for &i in order {
         let p = pos[i as usize];
-        let c: [i32; 3] = std::array::from_fn(|a| ((p[a] - lo[a]) / cell) as i32);
-        if taken.contains_key(&c) {
-            continue;
-        }
-        for dx in -2..=2 {
-            for dy in -2..=2i32 {
-                for dz in -2..=2i32 {
-                    if let Some(j) = taken.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) {
-                        let q = pos[*j as usize];
-                        if (0..3).map(|a| (p[a] - q[a]).powi(2)).sum::<f32>() < r * r {
-                            continue 'next;
-                        }
-                    }
+        // One more, so that the cells around are never below 0.
+        let c: [i64; 3] = std::array::from_fn(|a| ((p[a] - lo[a]) / cell) as i64 + 1);
+        for k in 0..27 {
+            // Its own cell first: most are turned away there.
+            let d = [k % 3, k / 3 % 3, k / 9].map(|v| [0, -1, 1][v]);
+            let mut at = last.get(&key([c[0] + d[0], c[1] + d[1], c[2] + d[2]])).copied().unwrap_or(u32::MAX);
+            while at != u32::MAX {
+                let q = pos[out[at as usize] as usize];
+                if (0..3).map(|a| (p[a] - q[a]).powi(2)).sum::<f32>() < r * r {
+                    continue 'next;
                 }
+                at = before[at as usize];
             }
         }
-        taken.insert(c, i);
+        before.push(last.insert(key(c), out.len() as u32).unwrap_or(u32::MAX));
         out.push(i);
     }
     out
-}
-/// A quick way to spread cells over a table.
-#[derive(Default, Clone)]
-pub struct Quick(u64);
-impl std::hash::BuildHasher for Quick {
-    type Hasher = Quick;
-    fn build_hasher(&self) -> Quick {
-        Quick(0)
-    }
-}
-impl std::hash::Hasher for Quick {
-    fn finish(&self) -> u64 {
-        self.0 ^ (self.0 >> 32)
-    }
-    fn write(&mut self, b: &[u8]) {
-        b.iter().for_each(|v| self.write_i32(*v as i32));
-    }
-    fn write_i32(&mut self, v: i32) {
-        self.0 = (self.0.rotate_left(23) ^ v as u32 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    }
-    fn write_usize(&mut self, _: usize) {}
 }
 
 /// Writes a cloud. The ending of `path` says which kind. `mm`: its numbers are millimeters.
@@ -381,7 +359,7 @@ mod tests {
         let s = scan();
         let f = s.finished(true);
         let c = of_scan(&s, From::Surface, 5000).unwrap();
-        assert!((4700..5200).contains(&c.len()), "{}", c.len());
+        assert!((4600..5300).contains(&c.len()), "{}", c.len());
         let (lo, hi) = bounds(&f.solid.pos);
         let (a, b) = bounds(&c.pos);
         let long = (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f32::max);

@@ -21,6 +21,17 @@ struct Pair {
 /// The steps read a few rows past the last photo's.
 const MORE: usize = 64;
 
+fn pipes(gpu: &Gpu) -> Result<&Pipes> {
+    gpu.compiled(&gpu.near, |gpu| {
+        let m = gpu.module(include_str!("../shaders/near.wgsl"));
+        Pipes { nearest: gpu.pipeline(&m, "nearest"), settle: gpu.pipeline(&m, "settle") }
+    })
+}
+/// Gets ready ahead of time.
+pub fn warm(gpu: &Gpu) {
+    let _ = pipes(gpu);
+}
+
 /// The details of every photo, on the card.
 pub struct Near<'a> {
     gpu: &'a Gpu,
@@ -57,7 +68,7 @@ impl<'a> Near<'a> {
     }
     /// Splits the pairs into jobs. Each is a run of pairs for `matches` or `votes`.
     pub fn jobs(&self, pairs: &[(usize, usize)]) -> Vec<std::ops::Range<usize>> {
-        let most = self.gpu.ration("near", 5e9);
+        let most = self.gpu.ration("near", 2.5e10);
         let (mut out, mut from) = (vec![], 0);
         let (mut work, mut groups) = (0.0, 0);
         for (k, p) in pairs.iter().enumerate() {
@@ -75,10 +86,7 @@ impl<'a> Near<'a> {
     }
     fn run(&self, pairs: &[(usize, usize)], ratio: f32, count: bool) -> Result<(Vec<u32>, Vec<Pair>)> {
         let gpu = self.gpu;
-        let pipes = gpu.compiled(&gpu.near, |gpu| {
-            let m = gpu.module(include_str!("../shaders/near.wgsl"));
-            Pipes { nearest: gpu.pipeline(&m, "nearest"), settle: gpu.pipeline(&m, "settle") }
-        })?;
+        let pipes = pipes(gpu)?;
         let (mut list, mut blocks) = (vec![], vec![]);
         let (mut rows, mut work) = (0u32, 0.0);
         for (k, p) in pairs.iter().enumerate() {

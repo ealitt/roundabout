@@ -143,18 +143,6 @@ impl<'a> Matcher<'a> {
     }
     /// Votes of the 512 largest details choose the pairs; 2048 to 8192 are compared there.
     pub fn first(&self) -> Result<Vec<Raw>> {
-        // The card's programs for the next steps get ready meanwhile.
-        std::thread::scope(|s| {
-            if let Some(g) = self.gpu {
-                s.spawn(|| crate::gpu::pairs::warm(g));
-                if self.set.shots.len() >= bundle::MANY {
-                    s.spawn(|| crate::gpu::fit::warm(g));
-                }
-            }
-            self.choose_and_compare()
-        })
-    }
-    fn choose_and_compare(&self) -> Result<Vec<Raw>> {
         let n = self.set.shots.len();
         let mut clock = Clock::new(self.job);
         let every: Vec<(usize, usize)> = (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).collect();
@@ -187,6 +175,17 @@ impl<'a> Matcher<'a> {
     fn more(&self, pairs: &[(usize, usize)], few: usize) -> Result<Vec<Raw>> {
         Ok(pairs.iter().zip(self.run(pairs, few, &|_| {})?).map(|((a, b), matches)| Raw { a: *a, b: *b, matches }).collect())
     }
+}
+
+/// Has the card's programs made, so that they are ready when their step comes.
+pub fn warm(gpu: &Gpu, photos: usize) {
+    std::thread::scope(|s| {
+        s.spawn(|| crate::gpu::near::warm(gpu));
+        s.spawn(|| crate::gpu::pairs::warm(gpu));
+        if photos >= bundle::MANY {
+            s.spawn(|| crate::gpu::fit::warm(gpu));
+        }
+    });
 }
 
 /// The photos as the solver needs them.
