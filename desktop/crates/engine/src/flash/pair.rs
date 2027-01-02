@@ -400,7 +400,8 @@ mod tests {
 
     #[test]
     fn finds_the_second_photo_among_wrong_matches() {
-        let card = gpu::Gpu::open(true);
+        // Windows' software card takes minutes over this shader, which runs through Metal alone.
+        let card = gpu::Gpu::open(true).filter(|g| !(cfg!(windows) && g.card().software));
         let mut g = Rng(5);
         for turn in [0.1, 0.5, 1.0] {
             let r = rodrigues(&[0.1, turn, -0.05]);

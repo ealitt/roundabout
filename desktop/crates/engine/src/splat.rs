@@ -850,7 +850,7 @@ mod tests {
         // All of it: the sky too, and as many points as asked for.
         let all = to_points(&s, &How { count: 20_000, surface: false, whole: true, faint: 0.0 }, &Job::quiet()).unwrap();
         assert!(all.len() == 20_000 && all.pos.iter().any(|p| along(p, p) > 900.0));
-        assert!(to_points(&s, &How { faint: 0.99, ..Default::default() }, &Job::quiet()).unwrap().len() > 0);
+        assert!(to_points(&s, &How { faint: 1.1, whole: false, surface: false, count: 9 }, &Job::quiet()).is_err());
     }
 
     fn ply_of(s: &Splats) -> Vec<u8> {

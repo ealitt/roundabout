@@ -8,8 +8,8 @@
 //!
 //! What was changed, for all files of this folder: rewritten in Rust; details and matches
 //! come from Roundabout's own steps on any graphics card, or the processor's cores where
-//! there is none; a match has to be the nearest both ways; on a card, comparing, the search
-//! for a pair's geometry and the fit of many photos run as shaders (near.wgsl, pairs.wgsl and
+//! there is none; a match has to be the nearest both ways; on a card, comparing, and through
+//! Metal also the search for a pair's geometry and the fit of many photos, run as shaders (near.wgsl, pairs.wgsl and
 //! fit.wgsl, which are ports too), and everything else on the processor's cores in long
 //! numbers, where the search for a pair's geometry stops early; the lens search looks at the focal length first and the bend after; photos with a known
 //! focal length, and more than one lens, are allowed. The Gaussian trainer, the photo
@@ -182,9 +182,11 @@ impl<'a> Matcher<'a> {
 pub fn warm(gpu: &Gpu, photos: usize) {
     std::thread::scope(|s| {
         s.spawn(|| crate::gpu::near::warm(gpu));
-        s.spawn(|| crate::gpu::pairs::warm(gpu));
-        if photos >= bundle::MANY {
-            s.spawn(|| crate::gpu::fit::warm(gpu));
+        if gpu.metal() {
+            s.spawn(|| crate::gpu::pairs::warm(gpu));
+            if photos >= bundle::MANY {
+                s.spawn(|| crate::gpu::fit::warm(gpu));
+            }
         }
     });
 }
@@ -343,7 +345,10 @@ fn level(c: &mut [V3], held: &[bool]) {
 
 /// Where each photo was taken and the points they share, from all pairs at once.
 pub fn place(set: &Set, raws: Vec<Raw>, m: &Matcher, job: &Job) -> Result<Model> {
-    let scene = Scene::new(&set.shots, m.gpu);
+    // These shaders are long. Metal gets them ready in time and was measured to gain by them;
+    // Windows' own software card needed minutes, and no other card has shown it can do better.
+    let card = m.gpu.filter(|g| g.metal());
+    let scene = Scene::new(&set.shots, card);
     let t = std::time::Instant::now();
     let tell = |f: f64, what: &str| job.progress("cameras", f, what.to_string());
     tell(0.05, "finding the lens");
@@ -387,7 +392,7 @@ pub fn place(set: &Set, raws: Vec<Raw>, m: &Matcher, job: &Job) -> Result<Model>
         })
         .collect();
     clock.last = std::time::Instant::now();
-    let out = sfm::go_on(m.gpu, &set.shots, &pairs, poses, lenses, points, job)?;
+    let out = sfm::go_on(card, &set.shots, &pairs, poses, lenses, points, job)?;
     clock.lap("the finish");
     job.log(format!("{} of {n} photos placed in {:.1} s, {} points, {:.2} px off", out.placed(), t.elapsed().as_secs_f64(), out.points.len(), out.error));
     Ok(out)

@@ -262,6 +262,10 @@ impl Gpu {
         .as_ref()
         .ok_or_else(|| anyhow!("the graphics card's driver took too long over a shader"))
     }
+    /// Through Metal, as on every Mac.
+    pub fn metal(&self) -> bool {
+        self.info.backend == wgpu::Backend::Metal
+    }
     /// One pass of one shader.
     pub fn pass(&self, encoder: &mut wgpu::CommandEncoder, pipe: &wgpu::ComputePipeline, bind: &[(u32, wgpu::BindingResource)], groups: (u32, u32)) {
         let entries: Vec<_> = bind.iter().map(|(b, r)| wgpu::BindGroupEntry { binding: *b, resource: r.clone() }).collect();

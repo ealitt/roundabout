@@ -577,7 +577,8 @@ mod tests {
             let how = How { rounds: 25, scale: 2.0, tolerance: 1e-5, damp: 1e-4, turns_fixed, lens: free };
             let (a, ax, ao) = by_cores(&tr, &at, &start, &how);
             assert!(if turns_fixed { ao > 1.0 } else { off_by(&a, &truth) < 2e-3 && ao < 1.0 }, "{ao} {}", off_by(&a, &truth));
-            let Some(g) = Gpu::open(true) else { return };
+            // Windows' software card takes minutes over this shader, which runs through Metal alone.
+            let Some(g) = Gpu::open(true).filter(|g| !(cfg!(windows) && g.card().software)) else { return };
             let (b, bx, bo) = crate::gpu::fit::adjust(&g, &tr, &at, &start, &how).unwrap();
             assert!((ao - bo).abs() < 2e-3 * ao, "{ao} {bo}");
             assert!(off_by(&a, &b) < 1e-3, "{}", off_by(&a, &b));

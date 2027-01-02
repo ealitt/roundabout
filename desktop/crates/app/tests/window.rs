@@ -38,8 +38,12 @@ fn window(files: Vec<std::path::PathBuf>) -> Harness<'static, App> {
     Harness::builder().with_size([1180.0, 780.0]).with_max_steps(8).wgpu().build_eframe(|cc| App::new(cc, files))
 }
 
+/// The tests here take turns: on a slow card, one that builds keeps the other from drawing in time.
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn the_way_from_photos_to_a_model() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let data = std::env::temp_dir().join(format!("roundabout-window-{}", std::process::id()));
     unsafe { std::env::set_var("ROUNDABOUT_DATA", &data) };
     let mut h = window(vec![]);
@@ -250,6 +254,7 @@ fn the_way_from_photos_to_a_model() {
 /// An Extra model once stayed hidden: it was larger than one piece of memory on the card.
 #[test]
 fn a_model_too_large_for_one_piece_of_memory_shows() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     use roundabout_engine::{library::Entry, model::{Edits, Facts, Scan}, paint::Wrapped, solid::Mesh};
     // A ball of 8.4 million triangles, with a corner of its own for every other one of them.
     let (w, h) = (2900u32, 1450u32);

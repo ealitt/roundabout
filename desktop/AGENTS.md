@@ -45,7 +45,7 @@ what the others found as a guide. Every level has one, Extra has two. On a graph
 about a fifth to "Measuring depth"; on the processor alone nearer half to the whole build.
 
 `controls: {"flash": true}` (command line: `--flash`) places all photos at once, the way of FlashSfM, in place of
-one after the other. On a graphics card, Apple's included, its heaviest steps run there. Use it for many photos, or when "Placing the photos" takes long. The scan is built from
+one after the other. A graphics card does the comparing, and a Mac's chip the other heavy steps too. Use it for many photos, or when "Placing the photos" takes long. The scan is built from
 somewhat fewer shared details, so leave it off for the finest result. If it places fewer than six of ten photos,
 the usual way takes over. The report's `placed_by` says which one it was. Its authors say that it can
 lose photos with repeating patterns or little overlap, so compare `placed` there.

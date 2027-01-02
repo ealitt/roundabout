@@ -85,8 +85,8 @@ of adding one photo after the other. It is off unless you turn it on. On the com
 
 The method is [FlashSfM](https://github.com/harryzhangzhx/FlashSfM) by Hao Xuan Zhang and Zhengbo Zou. Their
 program needs Linux and an NVIDIA card, so its steps were written again in Rust for this app, and run on
-any computer. On a graphics card, comparing the photos, finding how two of them stand to each other, and the
-fit of 120 photos or more run on the card: through Metal on a Mac. Smaller fits stay on the processor, which is
+any computer. Where there is a graphics card, it compares the photos. On a Mac its graphics chip also finds, through
+Metal, how two photos stand to each other, and fits 120 photos or more. Smaller fits stay on the processor, which is
 quicker at them. On the example sets both ways put the cameras in the same places, typically within half a degree.
 
 Comparing and placing the photos, on four processor cores:
@@ -102,7 +102,7 @@ Comparing and placing the photos, on four processor cores:
 
 On an M1 Mac, with the graphics chip doing the heavy steps, the same two steps took 3 seconds for the hound, 5 to 7
 for the pot and 7 for the 198 frames. On that Mac's processor alone they took 7, 11 to 12 and 11 to 13. The other steps
-of a build take as long as before. Finished models came out the same to the eye. The hound and the pot had about a
+of a build take as long as before, so the whole hound at Medium went from 79 seconds or more to 60. Finished models came out the same to the eye. The hound and the pot had about a
 third fewer shared points between the photos.
 
 Its authors say that it can lose photos where few overlap or parts look alike. When fewer than six of ten

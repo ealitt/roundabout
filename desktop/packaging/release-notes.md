@@ -13,7 +13,7 @@ The Mac apps need macOS 13. Scans from an earlier version stay where they are.
 ## New in 0.3
 
 - **More points.** Every picture's depth is measured a second time, now knowing what the other pictures found. On the example sets that gives 18 to 40% more points, and fewer stray ones on most of them. It adds about 8 seconds at Medium on an Apple silicon Mac, and more without a graphics card. **Second looks** in the advanced controls sets how often, and 0 goes back to one look.
-- **Place all photos at once**, a new switch in the advanced controls. It follows [FlashSfM](https://github.com/harryzhangzhx/FlashSfM), written again for this app so that it needs no NVIDIA card. On a Mac its heaviest steps run on the graphics chip through Metal: on an M1, comparing and placing the 65 photos of the hound took 3 seconds, and 198 frames of a video 7. It is off unless you turn it on.
+- **Place all photos at once**, a new switch in the advanced controls. It follows [FlashSfM](https://github.com/harryzhangzhx/FlashSfM), written again for this app so that it needs no NVIDIA card. On a Mac its heaviest steps run on the graphics chip through Metal: on an M1, comparing and placing the 65 photos of the hound took 3 seconds, and 198 frames of a video 7. The whole hound at Medium took 60 seconds, where the usual way takes 79 or more. It is off unless you turn it on.
 - **Clean up** a finished model, with one button each:
   - **Tidy up** takes away loose bits, spikes and noise, closes holes, and leaves out triangles that the shape doesn't need.
   - **Make it light** goes down to about 10,000 triangles, for web pages and games.
