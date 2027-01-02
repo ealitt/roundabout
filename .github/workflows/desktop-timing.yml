@@ -47,6 +47,7 @@ jobs:
           cli=target/aarch64-apple-darwin/release/roundabout-cli
           for t in ${{ inputs.tunings }}; do ROUNDABOUT_TUNING=$t $cli build ../public/examples/hound --quality medium --name "$t"; done
           $cli build ../public/examples/hound --quality high --name high
+          for q in medium high; do $cli build ../public/examples/hound --quality $q --flash --name "$q, placed at once"; done
           # Twice, since Core ML keeps what it got ready.
           $cli models time; $cli models time
       - name: Times
