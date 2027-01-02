@@ -4,8 +4,6 @@
 //! Ported from `lud_positions`, `baseline_ratios` and `scaled_positions` in
 //! `flashsfm/backend.py` of FlashSfM (Apache License 2.0). Changed: Rust in place of
 //! PyTorch, long numbers, and the processor's cores in place of the graphics card.
-//!
-//! Ported from FlashSfM, Apache License 2.0, and changed: see the top of `mod.rs`.
 use super::dense;
 use super::Link;
 use crate::math::*;

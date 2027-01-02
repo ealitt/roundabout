@@ -3,8 +3,6 @@
 //!
 //! Ported from `csrc/twoview.cu` and `csrc/mat.h` of FlashSfM (Apache License 2.0). Changed:
 //! Rust in place of CUDA, long numbers, and the search stops once a better answer is unlikely.
-//!
-//! Ported from FlashSfM, Apache License 2.0, and changed: see the top of `mod.rs`.
 use crate::math::*;
 
 /// The second photo as seen from the first: x₂ = r·x₁ + t, with t of length one.

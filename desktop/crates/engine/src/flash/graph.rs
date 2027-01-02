@@ -4,8 +4,6 @@
 //! Ported from `csrc/ra.cpp` and from `cohesion`, `weak_link_candidates`,
 //! `coherent_conflicts` and `unbiased_pairs` in `flashsfm/pipeline.py` of FlashSfM (Apache
 //! License 2.0). Changed: Rust in place of C++ and PyTorch, and sparse lists for matrices.
-//!
-//! Ported from FlashSfM, Apache License 2.0, and changed: see the top of `mod.rs`.
 use super::dense;
 use super::pair::rodrigues;
 use super::Link;

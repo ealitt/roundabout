@@ -60,6 +60,32 @@ Spirula Studio and LichtFeld Studio match every pixel with a trained network, Ro
 rests on models under Meta's own license and wants a large graphics card. Its small open version was tried here
 and found fewer points than this does.
 
+## Placing all photos at once
+
+**Advanced > Place all photos at once (FlashSfM)** finds where the camera stood for all photos together, in place
+of adding one photo after the other. It is off unless you turn it on. On the command line it is `--flash`.
+
+The method is [FlashSfM](https://github.com/harryzhangzhx/FlashSfM) by Hao Xuan Zhang and Zhengbo Zou. Their
+program needs Linux and an NVIDIA card, so its steps were written again in Rust for this app, and run on
+any computer. On the example sets both ways put the cameras in the same places, typically within half a degree.
+
+Comparing and placing the photos, on four processor cores:
+
+| Set | All at once | Usual way | Photos placed |
+|---|---|---|---|
+| Hound, 65 photos | 5 s | 15 s | 65 and 65 |
+| Clay pot, 81 photos | 9 s | 18 s | 81 and 81 |
+| Head, 67 photos | 2 s | 5 s | 66 and 67 |
+| Skull, 72 photos | 2 s | 4 s | 68 and 69 |
+| Drone video, 79 frames | 2 s | 3 s | 79 and 78 |
+| Drone video, 198 frames | 11 s | 62 s | 198 and 198 |
+
+The other steps take as long as before, so a small set is done only a few seconds earlier. Finished models came
+out the same to the eye. The hound and the pot had about a third fewer shared points between the photos.
+
+Its authors say that it can lose photos where few overlap or parts look alike. When fewer than six of ten
+photos find their place, the usual way takes over by itself.
+
 ## How it is fast
 
 - Depth is measured on any graphics card through Vulkan, Metal or DirectX 12, in small pieces so the

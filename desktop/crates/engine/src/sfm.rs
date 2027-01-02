@@ -315,6 +315,8 @@ enum Found {
 }
 
 struct Grower<'a> {
+    /// The solver stops when a round gains less than this share. 0 goes on to the last digit.
+    enough: f64,
     shots: &'a [Shot],
     pairs: &'a [Pair],
     links: &'a Links,
@@ -376,6 +378,8 @@ pub fn go_on(shots: &[Shot], pairs: &[Pair], poses: Vec<Option<Pose>>, lenses: V
     let links = Links::new(shots, pairs);
     let mut g = Grower::new(shots, pairs, &links, job);
     (g.poses, g.lenses) = (poses, lenses);
+    // They stand well already, so there is no need to go on to the last digit.
+    g.enough = 1e-4;
     let (of, all) = (&g.lenses, shots);
     g.straight.par_iter_mut().enumerate().for_each(|(i, s)| {
         for (x, f) in s.iter_mut().zip(&all[i].features) {
@@ -468,6 +472,7 @@ impl<'a> Grower<'a> {
         let mut shapes: HashMap<usize, bool> = HashMap::new();
         let mixed = shots.iter().any(|s| *shapes.entry(s.lens).or_insert(s.w > s.h) != (s.w > s.h));
         Grower {
+            enough: 0.0,
             shots,
             pairs,
             links,
@@ -715,7 +720,7 @@ impl<'a> Grower<'a> {
             }
         }
         let weight = vec![1.0f32; px.len()];
-        let out = reconstruction::bundle_adjust(&poses, &k4, &at, &index, &px, &weight, &[], &[], &[], rounds, &group, terms, &[], &fixed, &bend);
+        let out = reconstruction::bundle_adjust(&poses, &k4, &at, &index, &px, &weight, &[], &[], &[], rounds, &group, terms, &[f32::NAN, f32::NAN, f32::NAN, f32::NAN, self.enough as f32], &fixed, &bend);
         let (nc, np) = (cams.len(), pts.len());
         if out.len() < nc * 20 + np * 3 + 2 || !out[..nc * 20 + np * 3 + 2].iter().all(|v| v.is_finite()) {
             return;

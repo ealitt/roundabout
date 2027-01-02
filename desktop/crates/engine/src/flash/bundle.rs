@@ -5,8 +5,6 @@
 //! FlashSfM (Apache License 2.0). Changed: Rust in place of CUDA and PyTorch, long numbers,
 //! and each photo's rows are summed by one core, so that nothing needs a lock. What does not
 //! move is left out of the system instead of being held by ones on its diagonal.
-//!
-//! Ported from FlashSfM, Apache License 2.0, and changed: see the top of `mod.rs`.
 use super::dense;
 use super::pair::{rodrigues, upright};
 use super::Link;
