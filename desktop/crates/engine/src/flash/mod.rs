@@ -358,7 +358,7 @@ pub fn place(set: &Set, raws: Vec<Raw>, m: &Matcher, job: &Job) -> Result<Model>
     let (at, tr, pts, links, held) = *out.expect("the last round always answers");
     let n = set.shots.len();
     let poses: Vec<Option<Pose>> = (0..n).map(|i| held[i].then(|| Pose { r: at.r[i], t: scale(&mul(&at.r[i], &at.c[i]), -1.0) })).collect();
-    let lenses: Vec<Lens> = (0..n).map(|i| { let [f, k] = at.lens[at.of[i]]; Lens { f: f * at.size[i], cx: at.mid[i][0], cy: at.mid[i][1], k: [k, 0.0, 0.0] } }).collect();
+    let lenses: Vec<Lens> = (0..n).map(|i| { let [f, k, ..] = at.lens[at.of[i]]; Lens { f: f * at.size[i], cx: at.mid[i][0], cy: at.mid[i][1], k: [k, 0.0, 0.0] } }).collect();
     let points: Vec<Point> = (0..tr.len()).map(|t| Point { at: pts[t], views: tr.of(t).filter(|o| held[tr.photo[*o] as usize]).map(|o| (tr.photo[o], tr.feature[o])).collect() }).filter(|p| p.views.len() > 1).collect();
     let count = poses.iter().flatten().count();
     job.log(format!("FlashSfM: {count} of {n} photos placed, {} points, after {:.1} s", points.len(), t.elapsed().as_secs_f64()));
@@ -375,7 +375,7 @@ pub fn place(set: &Set, raws: Vec<Raw>, m: &Matcher, job: &Job) -> Result<Model>
         })
         .collect();
     clock.last = std::time::Instant::now();
-    let out = sfm::go_on(&set.shots, &pairs, poses, lenses, points, job)?;
+    let out = sfm::go_on(m.gpu, &set.shots, &pairs, poses, lenses, points, job)?;
     clock.lap("the finish");
     job.log(format!("{} of {n} photos placed in {:.1} s, {} points, {:.2} px off", out.placed(), t.elapsed().as_secs_f64(), out.points.len(), out.error));
     Ok(out)
@@ -484,27 +484,27 @@ fn geometry(scene: &Scene, raws: &mut Vec<Raw>, m: &Matcher, f: f64, bend: f64, 
     level(&mut c, &held);
     // Any one photo of each lens.
     let first: Vec<usize> = (0..=*scene.of.iter().max().unwrap()).map(|l| scene.of.iter().position(|o| *o == l).unwrap()).collect();
-    let start = |c: Vec<V3>| Cameras { r: turns.r.clone(), c, lens: first.iter().map(|p| [f, bend * (f * scene.guess[*p] / scene.half[*p]).powi(2)]).collect(), of: scene.of.clone(), size: scene.guess.clone(), mid: scene.mid.clone() };
+    let start = |c: Vec<V3>| Cameras { r: turns.r.clone(), c, lens: first.iter().map(|p| [f, bend * (f * scene.guess[*p] / scene.half[*p]).powi(2), 0.0, 0.0, 0.0, 0.0]).collect(), of: scene.of.clone(), size: scene.guess.clone(), mid: scene.mid.clone() };
     clock.lap("finding places");
     tell(0.7, "fitting all photos together");
-    let coarse = |scale: f64, fixed: bool| How { rounds: 8, scale, tolerance: 1e-2, damp: 1e-4, turns_fixed: fixed, bend_fixed: false };
+    let coarse = |scale: f64, fixed: bool| How { rounds: 8, scale, tolerance: 1e-2, damp: 1e-4, turns_fixed: fixed, lens: bundle::PLAIN };
     let mut at = start(c);
     let mut x;
     let pts = triangulate(&sub_, &at, 32.0);
-    let first = adjust(&sub_, &at, &pts, &coarse(32.0, true));
+    let first = adjust(scene.gpu, &sub_, &at, &pts, &coarse(32.0, true));
     (at, x) = (first.0, first.1);
     if loose {
         // The layout without the baselines' lengths as well; the one that fits better stays.
         level(&mut c0, &held);
         let other = start(c0);
         let pts = triangulate(&sub_, &other, 32.0);
-        let second = adjust(&sub_, &other, &pts, &coarse(32.0, true));
+        let second = adjust(scene.gpu, &sub_, &other, &pts, &coarse(32.0, true));
         if second.2 < 0.9 * first.2 {
             (at, x) = (second.0, second.1);
         }
     }
-    (at, x, _) = adjust(&sub_, &at, &x, &coarse(8.0, true));
-    (at, _, _) = adjust(&sub_, &at, &x, &coarse(2.0, false));
+    (at, x, _) = adjust(scene.gpu, &sub_, &at, &x, &coarse(8.0, true));
+    (at, _, _) = adjust(scene.gpu, &sub_, &at, &x, &coarse(2.0, false));
     job.check()?;
     clock.lap("the coarse fit");
     // The lens the photos agree on, against the one the pairs were checked with.
@@ -524,7 +524,7 @@ fn geometry(scene: &Scene, raws: &mut Vec<Raw>, m: &Matcher, f: f64, bend: f64, 
         if full.len() < 10 {
             return Err(none());
         }
-        (at, x, _) = adjust(&full, &at, &x, &How { rounds: 8, scale, tolerance, damp: 1e-7, turns_fixed: false, bend_fixed: false });
+        (at, x, _) = adjust(scene.gpu, &full, &at, &x, &How { rounds: 8, scale, tolerance, damp: 1e-7, turns_fixed: false, lens: bundle::PLAIN });
         job.check()?;
     }
     clock.lap("the full fit");

@@ -6,6 +6,7 @@
 //! the system takes a card for hung after about two; and a card that stops answering is
 //! given up on, and the processor does the rest.
 pub mod depth;
+pub mod fit;
 pub mod matcher;
 pub mod near;
 pub mod pairs;
@@ -92,6 +93,7 @@ pub struct Gpu {
     sift: OnceLock<Option<sift::Pipes>>,
     matcher: OnceLock<Option<matcher::Pipes>>,
     near: OnceLock<Option<near::Pipes>>,
+    fit: OnceLock<Option<fit::Pipes>>,
     pairs: OnceLock<Option<pairs::Pipes>>,
     /// By the size of the window, its step, the way to sweep, and the photos compared.
     depth: Mutex<HashMap<(i32, i32, bool, usize, bool), Arc<OnceLock<Option<depth::Pipes>>>>>,
@@ -229,6 +231,7 @@ impl Gpu {
             sift: OnceLock::new(),
             matcher: OnceLock::new(),
             near: OnceLock::new(),
+            fit: OnceLock::new(),
             pairs: OnceLock::new(),
             depth: Mutex::default(),
         })

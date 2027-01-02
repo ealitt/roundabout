@@ -8,6 +8,7 @@
 use super::dense;
 use super::pair::{rodrigues, upright};
 use super::Link;
+use crate::gpu::Gpu;
 use crate::math::*;
 use rayon::prelude::*;
 
@@ -115,13 +116,20 @@ impl Tracks {
     }
 }
 
-/// How the photos were taken. A lens is its focal length, as a share of each photo's
-/// `size`, and one bend: a point at r from the middle shows at f·(1 + k·r²)·r.
+/// Numbers of a lens: its focal length as a share of each photo's `size`, a bend, how far its
+/// middle is from the photo's, also as a share, and two more bends. A point at r from the
+/// middle shows at f·(1 + k₁·r² + k₂·r⁴ + k₃·r⁶)·r.
+pub const NL: usize = 6;
+pub type LensNumbers = [f64; NL];
+/// Which of them may change.
+pub const PLAIN: [bool; NL] = [true, true, false, false, false, false];
+
+/// How the photos were taken.
 #[derive(Clone)]
 pub struct Cameras {
     pub r: Vec<M3>,
     pub c: Vec<V3>,
-    pub lens: Vec<[f64; 2]>,
+    pub lens: Vec<LensNumbers>,
     /// Which lens each photo has, and where its middle is.
     pub of: Vec<usize>,
     pub size: Vec<f64>,
@@ -133,7 +141,7 @@ struct Obs {
     /// By the photo's turn and center, by the point, by the lens.
     cam: [[f64; 6]; 2],
     pt: [[f64; 3]; 2],
-    lens: [[f64; 2]; 2],
+    lens: [[f64; NL]; 2],
     w: f64,
     rho: f64,
     ok: bool,
@@ -144,15 +152,17 @@ impl Cameras {
         let r = &self.r[photo];
         let p = mul(r, &sub(x, &self.c[photo]));
         if p[2] <= 1e-4 {
-            return Obs { e: [0.0; 2], cam: [[0.0; 6]; 2], pt: [[0.0; 3]; 2], lens: [[0.0; 2]; 2], w: 0.0, rho: 8.0 * s2, ok: false };
+            return Obs { e: [0.0; 2], cam: [[0.0; 6]; 2], pt: [[0.0; 3]; 2], lens: [[0.0; NL]; 2], w: 0.0, rho: 8.0 * s2, ok: false };
         }
-        let [f, k] = self.lens[self.of[photo]];
-        let f = f * self.size[photo];
-        let mid = &self.mid[photo];
+        let size = self.size[photo];
+        let [f, k1, dx, dy, k2, k3] = self.lens[self.of[photo]];
+        let f = f * size;
+        let mid = [self.mid[photo][0] + dx * size, self.mid[photo][1] + dy * size];
         let iz = 1.0 / p[2];
         let (u, v) = (p[0] * iz, p[1] * iz);
         let q = u * u + v * v;
-        let d = 1.0 + k * q;
+        let d = 1.0 + q * (k1 + q * (k2 + q * k3));
+        let k = k1 + q * (2.0 * k2 + q * 3.0 * k3);
         let e = [f * d * u + mid[0] - xy[0], f * d * v + mid[1] - xy[1]];
         let (a, b, c) = (f * (d + 2.0 * k * u * u), f * 2.0 * k * u * v, f * (d + 2.0 * k * v * v));
         let g = [[a * iz, b * iz, -(a * u + b * v) * iz], [b * iz, c * iz, -(b * u + c * v) * iz]];
@@ -162,7 +172,7 @@ impl Cameras {
             [g[2] * p[1] - g[1] * p[2], g[0] * p[2] - g[2] * p[0], g[1] * p[0] - g[0] * p[1], -t[0], -t[1], -t[2]]
         });
         let s = (e[0] * e[0] + e[1] * e[1]) / s2;
-        Obs { e, cam, pt, lens: [[f * d * u, f * q * u], [f * d * v, f * q * v]], w: 1.0 / (1.0 + s), rho: s2 * (1.0 + s).ln(), ok: true }
+        Obs { e, cam, pt, lens: [[f * d * u, f * q * u, size, 0.0, f * q * q * u, f * q * q * q * u], [f * d * v, f * q * v, 0.0, size, f * q * q * v, f * q * q * q * v]], w: 1.0 / (1.0 + s), rho: s2 * (1.0 + s).ln(), ok: true }
     }
 }
 
@@ -177,7 +187,7 @@ fn inverse(v: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
 struct Round {
     obs: Vec<Obs>,
     /// For each observation, its photo's and its lens's part against the point.
-    w: Vec<([V3; 6], [V3; 2])>,
+    w: Vec<([V3; 6], [V3; NL])>,
     inv: Vec<[[f64; 3]; 3]>,
     g: Vec<V3>,
     s: Vec<f64>,
@@ -191,12 +201,12 @@ pub struct How {
     pub tolerance: f64,
     pub damp: f64,
     pub turns_fixed: bool,
-    pub bend_fixed: bool,
+    pub lens: [bool; NL],
 }
 
 fn build(tr: &Tracks, by_photo: &[Vec<(u32, u32)>], at: &Cameras, x: &[V3], damp: f64, s2: f64) -> Round {
     let (n, g_n) = (at.r.len(), at.lens.len());
-    let m = 6 * n + 2 * g_n;
+    let m = 6 * n + NL * g_n;
     let parts: Vec<_> = (0..tr.len())
         .into_par_iter()
         .with_min_len(256)
@@ -213,7 +223,7 @@ fn build(tr: &Tracks, by_photo: &[Vec<(u32, u32)>], at: &Cameras, x: &[V3], damp
             }
             let tr_ = (v[0][0] + v[1][1] + v[2][2]) * 1e-6 + 1e-12;
             (0..3).for_each(|i| v[i][i] += v[i][i] * damp + tr_);
-            let w: Vec<([V3; 6], [V3; 2])> = obs
+            let w: Vec<([V3; 6], [V3; NL])> = obs
                 .iter()
                 .map(|q| (std::array::from_fn(|i| std::array::from_fn(|j| q.w * (q.cam[0][i] * q.pt[0][j] + q.cam[1][i] * q.pt[1][j]))), std::array::from_fn(|i| std::array::from_fn(|j| q.w * (q.lens[0][i] * q.pt[0][j] + q.lens[1][i] * q.pt[1][j])))))
                 .collect();
@@ -229,11 +239,11 @@ fn build(tr: &Tracks, by_photo: &[Vec<(u32, u32)>], at: &Cameras, x: &[V3], damp
     }
     let cost = obs.iter().map(|q| q.rho).sum();
     // The sum over a list's photos of one lens.
-    let lens_sum = |t: usize, l: usize| -> [V3; 2] {
-        let mut s = [[0.0; 3]; 2];
+    let lens_sum = |t: usize, l: usize| -> [V3; NL] {
+        let mut s = [[0.0; 3]; NL];
         for o in tr.of(t) {
             if at.of[tr.photo[o] as usize] == l {
-                (0..2).for_each(|i| s[i] = add(&s[i], &w[o].1[i]));
+                (0..NL).for_each(|i| s[i] = add(&s[i], &w[o].1[i]));
             }
         }
         s
@@ -242,12 +252,12 @@ fn build(tr: &Tracks, by_photo: &[Vec<(u32, u32)>], at: &Cameras, x: &[V3], damp
     let mut rhs = vec![0.0; m];
     let (top, border) = s.split_at_mut(6 * n * m);
     // Each photo's rows, and next to them what it has in common with the lenses.
-    let sides: Vec<Vec<[[f64; 6]; 2]>> = top
+    let sides: Vec<Vec<[[f64; 6]; NL]>> = top
         .par_chunks_mut(6 * m)
         .zip(rhs[..6 * n].par_chunks_mut(6))
         .enumerate()
         .map(|(k, (rows, rhs))| {
-            let mut side = vec![[[0.0; 6]; 2]; g_n];
+            let mut side = vec![[[0.0; 6]; NL]; g_n];
             let own = at.of[k];
             for (t, o) in &by_photo[k] {
                 let (t, o) = (*t as usize, *o as usize);
@@ -259,7 +269,7 @@ fn build(tr: &Tracks, by_photo: &[Vec<(u32, u32)>], at: &Cameras, x: &[V3], damp
                     for j in 0..=i {
                         rows[i * m + 6 * k + j] += q.w * (q.cam[0][i] * q.cam[0][j] + q.cam[1][i] * q.cam[1][j]);
                     }
-                    for j in 0..2 {
+                    for j in 0..NL {
                         side[own][j][i] += q.w * (q.lens[0][j] * q.cam[0][i] + q.lens[1][j] * q.cam[1][i]);
                     }
                 }
@@ -274,7 +284,7 @@ fn build(tr: &Tracks, by_photo: &[Vec<(u32, u32)>], at: &Cameras, x: &[V3], damp
                 }
                 for (h, side) in side.iter_mut().enumerate() {
                     let z = lens_sum(t, h);
-                    for j in 0..2 {
+                    for j in 0..NL {
                         for i in 0..6 {
                             side[j][i] -= dot(&y[i], &z[j]);
                         }
@@ -286,8 +296,8 @@ fn build(tr: &Tracks, by_photo: &[Vec<(u32, u32)>], at: &Cameras, x: &[V3], damp
         .collect();
     for (k, side) in sides.iter().enumerate() {
         for (h, b) in side.iter().enumerate() {
-            for j in 0..2 {
-                border[(2 * h + j) * m + 6 * k..(2 * h + j) * m + 6 * k + 6].copy_from_slice(&b[j]);
+            for j in 0..NL {
+                border[(NL * h + j) * m + 6 * k..(NL * h + j) * m + 6 * k + 6].copy_from_slice(&b[j]);
             }
         }
     }
@@ -295,21 +305,21 @@ fn build(tr: &Tracks, by_photo: &[Vec<(u32, u32)>], at: &Cameras, x: &[V3], damp
         let ig = mul(&inv[t], &g[t]);
         for o in tr.of(t) {
             let (q, h) = (&obs[o], at.of[tr.photo[o] as usize]);
-            for i in 0..2 {
-                rhs[6 * n + 2 * h + i] -= q.w * (q.lens[0][i] * q.e[0] + q.lens[1][i] * q.e[1]);
+            for i in 0..NL {
+                rhs[6 * n + NL * h + i] -= q.w * (q.lens[0][i] * q.e[0] + q.lens[1][i] * q.e[1]);
                 for j in 0..=i {
-                    border[(2 * h + i) * m + 6 * n + 2 * h + j] += q.w * (q.lens[0][i] * q.lens[0][j] + q.lens[1][i] * q.lens[1][j]);
+                    border[(NL * h + i) * m + 6 * n + NL * h + j] += q.w * (q.lens[0][i] * q.lens[0][j] + q.lens[1][i] * q.lens[1][j]);
                 }
             }
         }
-        let sums: Vec<[V3; 2]> = (0..g_n).map(|h| lens_sum(t, h)).collect();
+        let sums: Vec<[V3; NL]> = (0..g_n).map(|h| lens_sum(t, h)).collect();
         for h in 0..g_n {
-            for i in 0..2 {
+            for i in 0..NL {
                 let y = mul(&inv[t], &sums[h][i]);
-                rhs[6 * n + 2 * h + i] += dot(&sums[h][i], &ig);
+                rhs[6 * n + NL * h + i] += dot(&sums[h][i], &ig);
                 for (l, u) in sums.iter().enumerate().take(h + 1) {
-                    for j in 0..if l == h { i + 1 } else { 2 } {
-                        border[(2 * h + i) * m + 6 * n + 2 * l + j] -= dot(&y, &u[j]);
+                    for j in 0..if l == h { i + 1 } else { NL } {
+                        border[(NL * h + i) * m + 6 * n + NL * l + j] -= dot(&y, &u[j]);
                     }
                 }
             }
@@ -318,10 +328,17 @@ fn build(tr: &Tracks, by_photo: &[Vec<(u32, u32)>], at: &Cameras, x: &[V3], damp
     Round { obs, w, inv, g, s, rhs, cost }
 }
 
-/// → the new cameras and points, and how far off they are in pixels
-pub fn adjust(tr: &Tracks, at: &Cameras, x: &[V3], how: &How) -> (Cameras, Vec<V3>, f64) {
+/// → the new cameras and points, and how far off they are in pixels. On the graphics card
+/// where there is one.
+pub fn adjust(gpu: Option<&Gpu>, tr: &Tracks, at: &Cameras, x: &[V3], how: &How) -> (Cameras, Vec<V3>, f64) {
+    if let Some(Ok(a)) = gpu.filter(|g| g.alive()).map(|g| crate::gpu::fit::adjust(g, tr, at, x, how)) {
+        return a;
+    }
+    by_cores(tr, at, x, how)
+}
+fn by_cores(tr: &Tracks, at: &Cameras, x: &[V3], how: &How) -> (Cameras, Vec<V3>, f64) {
     let (n, g_n) = (at.r.len(), at.lens.len());
-    let m = 6 * n + 2 * g_n;
+    let m = 6 * n + NL * g_n;
     let s2 = how.scale * how.scale;
     let mut by_photo: Vec<Vec<(u32, u32)>> = vec![vec![]; n];
     for t in 0..tr.len() {
@@ -333,7 +350,7 @@ pub fn adjust(tr: &Tracks, at: &Cameras, x: &[V3], how: &How) -> (Cameras, Vec<V
     let mut free: Vec<usize> = (0..n).filter(|i| !by_photo[*i].is_empty()).flat_map(|i| (if how.turns_fixed { 3 } else { 0 }..6).map(move |k| 6 * i + k)).collect();
     for l in 0..g_n {
         if (0..n).any(|i| at.of[i] == l && !by_photo[i].is_empty()) {
-            free.extend((0..if how.bend_fixed { 1 } else { 2 }).map(|k| 6 * n + 2 * l + k));
+            free.extend((0..NL).filter(|k| how.lens[*k]).map(|k| 6 * n + NL * l + k));
         }
     }
     let f = free.len();
@@ -345,7 +362,7 @@ pub fn adjust(tr: &Tracks, at: &Cameras, x: &[V3], how: &How) -> (Cameras, Vec<V
         let weight = |i: usize| {
             let (mut d, k) = (0.0, free[i]);
             if k >= 6 * n {
-                let (h, j) = ((k - 6 * n) / 2, (k - 6 * n) % 2);
+                let (h, j) = ((k - 6 * n) / NL, (k - 6 * n) % NL);
                 for (q, p) in best.obs.iter().zip(&tr.photo) {
                     if now.0.of[*p as usize] == h {
                         d += q.w * (q.lens[0][j].powi(2) + q.lens[1][j].powi(2));
@@ -378,7 +395,7 @@ pub fn adjust(tr: &Tracks, at: &Cameras, x: &[V3], how: &How) -> (Cameras, Vec<V
             let cams = Cameras {
                 r: (0..n).map(|i| upright(&matmul(&rodrigues(&[dx[6 * i], dx[6 * i + 1], dx[6 * i + 2]]), &old.r[i]))).collect(),
                 c: (0..n).map(|i| add(&old.c[i], &[dx[6 * i + 3], dx[6 * i + 4], dx[6 * i + 5]])).collect(),
-                lens: (0..g_n).map(|l| [old.lens[l][0] * dx[6 * n + 2 * l].clamp(-1.0, 1.0).exp(), old.lens[l][1] + dx[6 * n + 2 * l + 1]]).collect(),
+                lens: (0..g_n).map(|l| std::array::from_fn(|k| { let (v, d) = (old.lens[l][k], dx[6 * n + NL * l + k]); if k == 0 { v * d.clamp(-1.0, 1.0).exp() } else { v + d } })).collect(),
                 of: old.of.clone(),
                 size: old.size.clone(),
                 mid: old.mid.clone(),
@@ -392,7 +409,7 @@ pub fn adjust(tr: &Tracks, at: &Cameras, x: &[V3], how: &How) -> (Cameras, Vec<V
                         let p = tr.photo[o] as usize;
                         let (wc, wl) = &best.w[o];
                         (0..6).for_each(|i| g = add(&g, &scale(&wc[i], dx[6 * p + i])));
-                        (0..2).for_each(|i| g = add(&g, &scale(&wl[i], dx[6 * n + 2 * old.of[p] + i])));
+                        (0..NL).for_each(|i| g = add(&g, &scale(&wl[i], dx[6 * n + NL * old.of[p] + i])));
                     }
                     sub(&now.1[t], &mul(&best.inv[t], &g))
                 })
@@ -421,6 +438,12 @@ pub fn adjust(tr: &Tracks, at: &Cameras, x: &[V3], how: &How) -> (Cameras, Vec<V
     (now.0, now.1, off)
 }
 
+/// How far off the points are on average in the photos, in pixels.
+pub fn off(tr: &Tracks, at: &Cameras, x: &[V3]) -> f64 {
+    let all: Vec<f64> = (0..tr.len()).into_par_iter().with_min_len(256).flat_map_iter(|t| tr.of(t).map(move |o| (t, o))).map(|(t, o)| at.see(tr.photo[o] as usize, &tr.xy[o], &x[t], 1.0)).filter(|q| q.ok).map(|q| q.e[0] * q.e[0] + q.e[1] * q.e[1]).collect();
+    (all.iter().sum::<f64>() / all.len().max(1) as f64).sqrt()
+}
+
 /// Points from the lines of sight, wrong ones outvoted, then polished.
 pub fn triangulate(tr: &Tracks, at: &Cameras, gate: f64) -> Vec<V3> {
     let s2 = gate * gate;
@@ -432,7 +455,7 @@ pub fn triangulate(tr: &Tracks, at: &Cameras, gate: f64) -> Vec<V3> {
                 .of(t)
                 .map(|o| {
                     let p = tr.photo[o] as usize;
-                    let [f, k] = at.lens[at.of[p]];
+                    let [f, k, ..] = at.lens[at.of[p]];
                     let f = f * at.size[p];
                     let (u, v) = ((tr.xy[o][0] - at.mid[p][0]) / f, (tr.xy[o][1] - at.mid[p][1]) / f);
                     let s = 1.0 / (1.0 + k * (u * u + v * v));
@@ -507,4 +530,70 @@ pub fn check(tr: &Tracks, at: &Cameras, x: &[V3], gate: f64) -> (Vec<bool>, Vec<
         .collect();
     let wide = all.iter().map(|a| a.1).collect();
     (all.into_iter().flat_map(|a| a.0).collect(), wide)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 14 photos around 400 points, two lenses, a few wrong observations, and a start that
+    /// is off. Both solvers find the same way back.
+    #[test]
+    fn the_card_fits_as_the_processor_does() {
+        let mut g = Rng(8);
+        let n = 14;
+        let lens = [[0.9, -0.05, 0.004, -0.003, 0.01, 0.0], [1.2, 0.03, -0.002, 0.002, 0.0, 0.0]];
+        let mut off = |s: f64| (g.next() - 0.5) * s;
+        let x: Vec<V3> = (0..400).map(|_| [off(1.4), off(1.4), off(1.4)]).collect();
+        let truth = Cameras {
+            r: (0..n).map(|i| rodrigues(&[0.1 * (i % 3) as f64, 0.45 * i as f64, 0.05])).collect(),
+            c: vec![],
+            lens: lens.to_vec(),
+            of: (0..n).map(|i| i % 2).collect(),
+            size: (0..n).map(|i| if i % 4 < 2 { 1600.0 } else { 1200.0 }).collect(),
+            mid: (0..n).map(|i| if i % 4 < 2 { [800.0, 600.0] } else { [600.0, 450.0] }).collect(),
+        };
+        let truth = Cameras { c: truth.r.iter().map(|r| scale(&r[2], -3.0)).collect(), ..truth };
+        let mut tr = Tracks { start: vec![0], ..Default::default() };
+        for (t, x) in x.iter().enumerate() {
+            for p in (0..n).filter(|p| (p * 7 + t) % 3 != 0) {
+                let q = truth.see(p, &[0.0; 2], x, 1.0);
+                let wrong = if (t + p) % 41 == 0 { 60.0 } else { 0.4 };
+                tr.photo.push(p as u32);
+                tr.feature.push(t as u32);
+                tr.xy.push([q.e[0] + off(wrong), q.e[1] + off(wrong)]);
+            }
+            tr.start.push(tr.photo.len());
+        }
+        let mut at = truth.clone();
+        (0..n).for_each(|i| (at.r[i], at.c[i]) = (matmul(&rodrigues(&[off(0.02), off(0.02), off(0.02)]), &at.r[i]), add(&at.c[i], &[off(0.05), off(0.05), off(0.05)])));
+        at.lens.iter_mut().for_each(|l| *l = [l[0] * 1.03, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let start: Vec<V3> = x.iter().map(|x| add(x, &[off(0.03), off(0.03), off(0.03)])).collect();
+        for (turns_fixed, free) in [(false, [true, true, true, true, true, false]), (true, PLAIN)] {
+            let how = How { rounds: 25, scale: 2.0, tolerance: 1e-5, damp: 1e-4, turns_fixed, lens: free };
+            let (a, ax, ao) = by_cores(&tr, &at, &start, &how);
+            assert!(if turns_fixed { ao > 1.0 } else { off_by(&a, &truth) < 2e-3 && ao < 1.0 }, "{ao} {}", off_by(&a, &truth));
+            let Some(g) = Gpu::open(true) else { return };
+            let (b, bx, bo) = crate::gpu::fit::adjust(&g, &tr, &at, &start, &how).unwrap();
+            assert!((ao - bo).abs() < 2e-3 * ao, "{ao} {bo}");
+            assert!(off_by(&a, &b) < 1e-3, "{}", off_by(&a, &b));
+            if turns_fixed {
+                assert!(a.r.iter().flatten().flatten().zip(b.r.iter().flatten().flatten()).all(|(a, b)| (a - b).abs() < 1e-5));
+            }
+            assert_eq!((ax.len(), b.lens[0][5]), (bx.len(), 0.0));
+        }
+    }
+    /// The largest difference between how photos stand to each other, and between lenses.
+    fn off_by(a: &Cameras, b: &Cameras) -> f64 {
+        let size = |c: &Cameras| norm(&sub(&c.c[0], &c.c[7]));
+        let mut most: f64 = (0..a.lens.len()).map(|l| (a.lens[l][0] / b.lens[l][0] - 1.0).abs()).fold(0.0, f64::max);
+        for i in 0..a.r.len() {
+            for j in 0..i {
+                let (p, q) = (matmul(&a.r[i], &transpose(&a.r[j])), matmul(&b.r[i], &transpose(&b.r[j])));
+                let (u, v) = (mul(&a.r[i], &scale(&sub(&a.c[j], &a.c[i]), 1.0 / size(a))), mul(&b.r[i], &scale(&sub(&b.c[j], &b.c[i]), 1.0 / size(b))));
+                most = most.max((0..3).map(|k| norm(&sub(&p[k], &q[k]))).fold(0.0, f64::max)).max(norm(&sub(&u, &v)));
+            }
+        }
+        most
+    }
 }
