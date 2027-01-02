@@ -34,32 +34,8 @@ pub struct Maker {
     device: wgpu::Device,
     /// The card works with half-size numbers, as Apple's and most newer ones do.
     pub half: bool,
-    /// One of Apple's own chips, which take programs in Metal's language.
-    apple: bool,
 }
 impl Maker {
-    /// A program in Metal's own language, for what ours can't say, on Apple's chips. Its
-    /// storage buffers are numbered from 0; those before `written` are only read.
-    pub fn native(&self, entry: &str, code: &str, threads: u32, buffers: u32) -> Option<wgpu::ComputePipeline> {
-        if !self.apple || tuning("portable") {
-            return None;
-        }
-        let entries: Vec<_> = (0..buffers)
-            .map(|binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: binding < 4 }, has_dynamic_offset: false, min_binding_size: None }, count: None })
-            .collect();
-        let group = self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &entries });
-        let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&group)], ..Default::default() });
-        // SAFETY: the code is ours, and stays inside its buffers.
-        let module = unsafe {
-            self.device.create_shader_module_passthrough(wgpu::ShaderModuleDescriptorPassthrough {
-                label: Some(entry),
-                entry_points: std::borrow::Cow::Owned(vec![wgpu::PassthroughShaderEntryPoint { name: entry.into(), workgroup_size: (threads, 1, 1) }]),
-                msl: Some(code.into()),
-                ..Default::default()
-            })
-        };
-        Some(self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&layout), module: &module, entry_point: Some(entry), compilation_options: Default::default(), cache: None }))
-    }
     pub fn pipeline(&self, module: &wgpu::ShaderModule, entry: &str) -> wgpu::ComputePipeline {
         self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: None, module, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
     }
@@ -185,7 +161,6 @@ impl Gpu {
     }
     fn on(a: &wgpu::Adapter) -> Result<Gpu> {
         let has = a.limits();
-        let apple = cfg!(all(target_os = "macos", target_arch = "aarch64"));
         let want = wgpu::Limits {
             max_buffer_size: has.max_buffer_size,
             max_storage_buffer_binding_size: has.max_storage_buffer_binding_size,
@@ -196,9 +171,8 @@ impl Gpu {
         };
         let (device, queue) = pollster::block_on(a.request_device(&wgpu::DeviceDescriptor {
             label: Some("roundabout"),
-            required_features: if tuning("full") { wgpu::Features::empty() } else { a.features() & wgpu::Features::SHADER_F16 } | if apple { a.features() & wgpu::Features::PASSTHROUGH_SHADERS } else { wgpu::Features::empty() },
+            required_features: if tuning("full") { wgpu::Features::empty() } else { a.features() & wgpu::Features::SHADER_F16 },
             required_limits: want.clone(),
-            experimental_features: if apple { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { Default::default() },
             memory_hints: wgpu::MemoryHints::Performance,
             ..Default::default()
         }))?;
@@ -274,7 +248,7 @@ impl Gpu {
     pub fn compiled<'a, T: Send + 'static>(&self, slot: &'a OnceLock<Option<T>>, make: impl FnOnce(&Maker) -> T + Send + 'static) -> Result<&'a T> {
         slot.get_or_init(|| {
             let (tell, done) = mpsc::channel();
-            let maker = self.maker();
+            let maker = Maker { device: self.device.clone(), half: self.device.features().contains(wgpu::Features::SHADER_F16) };
             std::thread::spawn(move || {
                 let _ = tell.send(make(&maker));
             });
@@ -287,10 +261,6 @@ impl Gpu {
         })
         .as_ref()
         .ok_or_else(|| anyhow!("the graphics card's driver took too long over a shader"))
-    }
-    pub fn maker(&self) -> Maker {
-        let has = self.device.features();
-        Maker { device: self.device.clone(), half: has.contains(wgpu::Features::SHADER_F16), apple: has.contains(wgpu::Features::PASSTHROUGH_SHADERS) }
     }
     /// One pass of one shader.
     pub fn pass(&self, encoder: &mut wgpu::CommandEncoder, pipe: &wgpu::ComputePipeline, bind: &[(u32, wgpu::BindingResource)], groups: (u32, u32)) {

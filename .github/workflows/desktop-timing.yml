@@ -85,24 +85,20 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             desktop/target
-            before/desktop/target
           key: placing2-${{ hashFiles('desktop/Cargo.lock') }}
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-apple-darwin
-      - run: cargo build --release -p roundabout-engine --example place --example chip --target aarch64-apple-darwin
+      - run: cargo build --release -p roundabout-engine --example place --target aarch64-apple-darwin
       # The version to compare with, built beside it.
       - if: inputs.before != ''
         run: |
           git worktree add ../before ${{ inputs.before }}
           cd ../before/desktop && cargo build --release -p roundabout-engine --example place --target aarch64-apple-darwin
       - run: 'cargo test --release -p roundabout-engine --lib --target aarch64-apple-darwin -- near flash::'
-        if: inputs.sets != 'chip'
       - run: brew install ffmpeg
-        if: inputs.sets != 'chip'
       - name: Times
         run: |
           sysctl -n machdep.cpu.brand_string hw.ncpu
           p=target/aarch64-apple-darwin/release/examples/place
-          if [ '${{ inputs.sets }}' = chip ]; then target/aarch64-apple-darwin/release/examples/chip; exit; fi
           for s in ${{ inputs.sets }}; do
             d=$PWD/sets/$s; mkdir -p $d
             if [ $s = drone ]; then ffmpeg -v error -i ../public/examples/drone/drone.mp4 -vf fps=5 -q:v 3 $d/%04d.jpg
@@ -113,5 +109,4 @@ jobs:
                 echo "=== $s, now: $how"; $p $d 1600 5000 999 $how
               done
             done
-          done
           done

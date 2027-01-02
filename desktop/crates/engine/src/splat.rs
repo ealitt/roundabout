@@ -565,6 +565,10 @@ fn scatter(s: &Splats, which: &[u32], n: usize, seed: u32) -> (Cloud, Vec<u32>) 
     (c, out.into_iter().map(|o| o.2).collect())
 }
 
+fn along(a: &[f32; 3], b: &[f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
 /// Directions all around.
 fn around(n: usize) -> Vec<[f32; 3]> {
     (0..n)
@@ -586,6 +590,15 @@ pub fn to_points(s: &Splats, how: &How, job: &Job) -> Result<Cloud> {
     if let Some((mid, far)) = (!how.whole).then(|| subject(s, &solid)).flatten() {
         solid.retain(|i| apart(&s.pos[*i as usize], &mid) <= far);
         job.log(format!("{} of them are in the detailed middle part; the rest is background", solid.len()));
+        if how.surface {
+            // What no photo saw well, like the ground from below, is filled with a few splats
+            // many times the size of the others.
+            let second = |i: &u32| { let mut d = s.size[*i as usize]; d.sort_by(f32::total_cmp); d[1] };
+            let mut all: Vec<f32> = solid.iter().map(second).collect();
+            let half = all.len() / 2;
+            let most = *all.select_nth_unstable_by(half, f32::total_cmp).1 * 15.0;
+            solid.retain(|i| second(i) <= most);
+        }
     }
     if !how.surface {
         return Ok(thin(&scatter(s, &solid, count, 3).0, count));
@@ -616,7 +629,7 @@ pub fn to_points(s: &Splats, how: &How, job: &Job) -> Result<Cloud> {
 
     // From each cell with something in it, how many ways lead out into the open, and where to.
     let ways = around(48);
-    let steps = 36;
+    let steps = 100;
     let open: HashMap<u32, (f32, [f32; 3])> = (0..thick.len())
         .into_par_iter()
         .filter(|c| thick[*c] > 0.05)
@@ -658,13 +671,18 @@ pub fn to_points(s: &Splats, how: &How, job: &Job) -> Result<Cloud> {
     if kept.is_empty() {
         bail!("No surface was found in the splats");
     }
-    let (mut all, _) = scatter(s, &kept, (count * 4).clamp(400_000, 40_000_000), 17);
+    let (mut all, _) = scatter(s, &kept, (count * 3).clamp(1_500_000, 40_000_000), 17);
     let stay: Vec<u32> = (0..all.len() as u32).into_par_iter().filter(|i| seen(&all.pos[*i as usize]).is_some()).collect();
     all = pick(&all, &stay);
-    // Outwards is where the open is.
+    // Outwards is where the open is. What is open on both sides, like the ground of a scene
+    // that ends there, faces the middle of it.
+    let mid: [f32; 3] = std::array::from_fn(|a| (kept.iter().map(|i| s.pos[*i as usize][a] as f64).sum::<f64>() / kept.len() as f64) as f32);
     all.nrm.iter_mut().zip(&all.pos).for_each(|(n, p)| {
-        let to = seen(p).unwrap().1;
-        if n[0] * to[0] + n[1] * to[1] + n[2] * to[2] < 0.0 {
+        let (share, to) = seen(p).unwrap();
+        let l = along(to, to).sqrt();
+        if l > 0.2 * share * ways.len() as f32 {
+            *n = to.map(|v| v / l);
+        } else if along(n, &std::array::from_fn(|a| mid[a] - p[a])) < 0.0 {
             *n = n.map(|v| -v);
         }
     });
@@ -719,39 +737,62 @@ fn settle(all: &Cloud, count: usize) -> Cloud {
     let probe = long / 200.0;
     let filled: std::collections::HashSet<[i32; 3]> = all.pos.iter().map(|p| p.map(|v| (v / probe) as i32)).collect();
     let gap = (filled.len() as f32 * 0.7 / count as f32).sqrt() * probe;
-    let reach = (gap * 2.5).clamp(long / 4000.0, long / 250.0);
+    let reach = (gap * 2.2).clamp(long / 4000.0, long / 250.0);
     let near = Nearby::new(&all.pos, reach);
+    // The sheet around a point: its middle, seen from the point, and its direction.
+    let sheet = |nrm: &[[f32; 3]], i: usize| -> Option<([f32; 3], [f32; 3], [u8; 3])> {
+        let (p, n) = (all.pos[i], nrm[i]);
+        let (mut w, mut mid, mut col, mut k) = (0.0f32, [0.0f32; 3], [0.0f32; 3], 0);
+        let mut c = [0.0f32; 6];
+        near.around(&p, |j, d2| {
+            // The other side of something thin faces the other way.
+            if d2 >= reach * reach || along(&n, &nrm[j]) < 0.1 {
+                return;
+            }
+            let g = (1.0 - d2 / (reach * reach)).powi(2);
+            let d: [f32; 3] = std::array::from_fn(|a| all.pos[j][a] - p[a]);
+            (w, k) = (w + g, k + 1);
+            for a in 0..3 {
+                mid[a] += g * d[a];
+                col[a] += g * all.col[j][a] as f32;
+            }
+            for (v, (a, b)) in c.iter_mut().zip([(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)]) {
+                *v += g * d[a] * d[b];
+            }
+        });
+        // On its own among points that face elsewhere, it is noise.
+        if k < 6 {
+            return None;
+        }
+        let mid = mid.map(|v| v / w);
+        let c: Vec<f64> = c.iter().zip([(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)]).map(|(v, (a, b))| ((v / w - mid[a] * mid[b]) / (reach * reach)) as f64).collect();
+        let e = nalgebra::SymmetricEigen::new(nalgebra::Matrix3::new(c[0], c[1], c[2], c[1], c[3], c[4], c[2], c[4], c[5]));
+        let least = (0..3).min_by(|a, b| e.eigenvalues[*a].total_cmp(&e.eigenvalues[*b])).unwrap();
+        let flat: [f32; 3] = std::array::from_fn(|a| e.eigenvectors[(a, least)] as f32);
+        let side = if along(&flat, &n) < 0.0 { -1.0 } else { 1.0 };
+        Some((mid, flat.map(|v| v * side), col.map(|v| (v / w).round() as u8)))
+    };
+    // Once for the directions, and again with these, so that edges stay edges.
+    let first: Vec<Option<[f32; 3]>> = (0..all.len()).into_par_iter().map(|i| sheet(&all.nrm, i).map(|s| s.1)).collect();
+    let mut nrm: Vec<[f32; 3]> = first.iter().zip(&all.nrm).map(|(f, n)| f.unwrap_or(*n)).collect();
+    // One that faces the other way than most around it is turned around.
+    for _ in 0..2 {
+        nrm = (0..all.len())
+            .into_par_iter()
+            .map(|i| {
+                let mut with = 0.0;
+                near.around(&all.pos[i], |j, _| with += along(&nrm[i], &nrm[j]));
+                if with < 0.0 { nrm[i].map(|v| -v) } else { nrm[i] }
+            })
+            .collect();
+    }
     let found: Vec<Option<([f32; 3], [f32; 3], [u8; 3])>> = (0..all.len())
         .into_par_iter()
         .map(|i| {
-            let (p, n) = (all.pos[i], all.nrm[i]);
-            let (mut w, mut off, mut dir, mut col, mut k) = (0.0f32, [0.0f32; 3], [0.0f32; 3], [0.0f32; 3], 0);
-            near.around(&p, |j, d2| {
-                if d2 >= reach * reach {
-                    return;
-                }
-                let (q, m) = (all.pos[j], all.nrm[j]);
-                // The other side of something thin faces the other way.
-                if (0..3).map(|a| n[a] * m[a]).sum::<f32>() < 0.2 {
-                    return;
-                }
-                let g = (1.0 - d2 / (reach * reach)).powi(2);
-                w += g;
-                k += 1;
-                for a in 0..3 {
-                    off[a] += g * (q[a] - p[a]);
-                    dir[a] += g * m[a];
-                    col[a] += g * all.col[j][a] as f32;
-                }
-            });
-            // On its own among points that face elsewhere, it is noise.
-            if k < 4 {
-                return None;
-            }
-            let l = dir.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-9);
-            let dir = dir.map(|v| v / l);
-            let up = (0..3).map(|a| dir[a] * off[a]).sum::<f32>() / w;
-            Some((std::array::from_fn(|a| p[a] + dir[a] * up), dir, col.map(|v| (v / w).round() as u8)))
+            first[i]?;
+            let (mid, n, col) = sheet(&nrm, i)?;
+            let up = along(&n, &mid);
+            Some((std::array::from_fn(|a| all.pos[i][a] + n[a] * up), n, col))
         })
         .collect();
     let mut out = Cloud::default();
@@ -761,4 +802,196 @@ fn settle(all: &Cloud, count: usize) -> Cloud {
         out.col.push(c);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ball of discs, red above and blue below, with fog and blobs inside, specks around
+    /// it and a large sky.
+    fn scene() -> Splats {
+        let mut s = Splats::default();
+        let mut g = Rng(4);
+        for d in around(30_000) {
+            // Turned so that its thin axis, the third, points outwards.
+            let t = [1.0 + d[2], -d[1], d[0], 0.0];
+            s.add(d, [0.012, 0.012, 0.001], if d[2] < -0.999 { [0.0, 1.0, 0.0, 0.0] } else { t }, if d[2] > 0.0 { [0.9, 0.1, 0.1] } else { [0.1, 0.1, 0.9] }, 0.95);
+        }
+        let mut any = |r: f64| -> [f32; 3] { loop { let p: [f32; 3] = std::array::from_fn(|_| ((g.next() * 2.0 - 1.0) * r) as f32); if along(&p, &p) < (r * r) as f32 { return p; } } };
+        for _ in 0..6000 {
+            let p = any(0.8);
+            s.add(p, [0.02, 0.02, 0.01], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.9);
+        }
+        for _ in 0..3000 {
+            let p = any(1.4);
+            s.add(p, [0.05; 3], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.03);
+        }
+        for k in 0..6 {
+            s.add([1.3, 0.3 * k as f32 - 0.8, 0.9], [0.01; 3], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.9);
+        }
+        for d in around(1500) {
+            s.add(d.map(|v| v * 80.0), [3.0, 3.0, 3.0], [1.0, 0.0, 0.0, 0.0], [0.5, 0.7, 1.0], 1.0);
+        }
+        s
+    }
+    #[test]
+    fn finds_the_surface_alone() {
+        let s = scene();
+        let c = to_points(&s, &How { count: 20_000, ..Default::default() }, &Job::quiet()).unwrap();
+        assert!((18_000..22_000).contains(&c.len()), "{}", c.len());
+        let r: Vec<f32> = c.pos.iter().map(|p| along(p, p).sqrt()).collect();
+        let off = r.iter().filter(|r| (**r - 1.0).abs() > 0.02).count();
+        assert!(off < 20, "{off} of {} points are off the ball", c.len());
+        let out = c.pos.iter().zip(&c.nrm).filter(|(p, n)| along(p, n) > 0.95).count();
+        assert!(out * 100 > c.len() * 98, "{out} of {} face outwards", c.len());
+        let right = c.pos.iter().zip(&c.col).filter(|(p, c)| p[2].abs() < 0.05 || (p[2] > 0.0) == (c[0] > 200) && c[1] < 60).count();
+        assert!(right * 100 > c.len() * 99, "{right}");
+        // All of it: the sky too, and as many points as asked for.
+        let all = to_points(&s, &How { count: 20_000, surface: false, whole: true, faint: 0.0 }, &Job::quiet()).unwrap();
+        assert!(all.len() == 20_000 && all.pos.iter().any(|p| along(p, p) > 900.0));
+        assert!(to_points(&s, &How { faint: 0.99, ..Default::default() }, &Job::quiet()).unwrap().len() > 0);
+    }
+
+    fn ply_of(s: &Splats) -> Vec<u8> {
+        let names = ["x", "y", "z", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"];
+        let mut o = format!("ply\nformat binary_little_endian 1.0\nelement vertex {}\n{}end_header\n", s.len(), names.map(|n| format!("property float {n}\n")).concat()).into_bytes();
+        for i in 0..s.len() {
+            let c = s.col[i].map(|c| (c as f32 / 255.0 - 0.5) / C0);
+            let a = (s.alpha[i] / (1.0 - s.alpha[i])).ln();
+            s.pos[i].into_iter().chain(c).chain([a]).chain(s.size[i].map(f32::ln)).chain(s.turn[i]).for_each(|v| o.extend(v.to_le_bytes()));
+        }
+        o
+    }
+    fn few() -> Splats {
+        let mut s = Splats::default();
+        for k in 0..300 {
+            let t = k as f32;
+            s.add([t * 0.1 - 9.0, (t * 0.7).sin(), t % 5.0], [0.01 + t * 1e-4, 0.05, 0.002], [0.4, 0.1 * (k % 9) as f32, -0.6, 0.3], [(k % 11) as f32 / 10.0, 0.5, (k % 3) as f32 / 2.0], 0.2 + (k % 7) as f32 * 0.1);
+        }
+        s
+    }
+    fn same(a: &Splats, b: &Splats, by: f32) {
+        assert_eq!(a.len(), b.len());
+        for i in 0..a.len() {
+            assert!((0..3).all(|k| (a.pos[i][k] - b.pos[i][k]).abs() < by), "{i}: {:?} {:?}", a.pos[i], b.pos[i]);
+            assert!((0..3).all(|k| (a.size[i][k] / b.size[i][k] - 1.0).abs() < 0.04), "{i}: {:?} {:?}", a.size[i], b.size[i]);
+            assert!((0..3).all(|k| a.col[i][k].abs_diff(b.col[i][k]) <= 2), "{i}: {:?} {:?}", a.col[i], b.col[i]);
+            assert!((a.alpha[i] - b.alpha[i]).abs() < 0.01);
+            // The same turn, whichever sign.
+            let d: f32 = (0..4).map(|k| a.turn[i][k] * b.turn[i][k]).sum();
+            assert!(d.abs() > 0.999, "{i}: {:?} {:?}", a.turn[i], b.turn[i]);
+        }
+    }
+    #[test]
+    fn reads_every_kind() {
+        let d = std::env::temp_dir().join(format!("roundabout-splats-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let s = few();
+        let back = |name: &str, b: &[u8]| { std::fs::write(d.join(name), b).unwrap(); read(&d.join(name)) };
+        let byte = |v: f32| (v * 255.0).round() as u8;
+        same(&s, &back("a.ply", &ply_of(&s)).unwrap(), 1e-5);
+
+        let mut b = vec![];
+        for i in 0..s.len() {
+            s.pos[i].iter().chain(&s.size[i]).for_each(|v| b.extend(v.to_le_bytes()));
+            b.extend(s.col[i]);
+            b.push(byte(s.alpha[i]));
+            b.extend(s.turn[i].map(|v| (v * 128.0 + 128.0).round().clamp(0.0, 255.0) as u8));
+        }
+        same(&s, &back("a.splat", &b).unwrap(), 1e-5);
+
+        // SPZ of version 3, as it is zipped.
+        let fixed = |v: f32| ((v * 4096.0).round() as i32).to_le_bytes();
+        let mut b = b"NGSP".to_vec();
+        [3, s.len() as u32].iter().for_each(|v| b.extend(v.to_le_bytes()));
+        b.extend([0, 12, 0, 0]);
+        s.pos.iter().flatten().for_each(|v| b.extend(&fixed(*v)[..3]));
+        s.alpha.iter().for_each(|v| b.push(byte(*v)));
+        s.col.iter().flatten().for_each(|v| b.push((((*v as f32 / 255.0 - 0.5) / C0 * 0.15 + 0.5) * 255.0).round() as u8));
+        s.size.iter().flatten().for_each(|v| b.push(((v.ln() + 10.0) * 16.0).round() as u8));
+        for q in &s.turn {
+            let q = [q[1], q[2], q[3], q[0]];
+            let largest = (0..4).max_by(|a, b| q[*a].abs().total_cmp(&q[*b].abs())).unwrap();
+            let mut w = largest as u32;
+            for k in (0..4).filter(|k| *k != largest) {
+                let v = q[k] * q[largest].signum();
+                w = w << 10 | u32::from(v < 0.0) << 9 | (v.abs() * std::f32::consts::SQRT_2 * 511.0).round() as u32;
+            }
+            b.extend(w.to_le_bytes());
+        }
+        let mut z = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast());
+        std::io::Write::write_all(&mut z, &b).unwrap();
+        same(&s, &back("a.spz", &z.finish().unwrap()).unwrap(), 1e-3);
+
+        // The smaller kind of KSPLAT, in two groups of which one is not full.
+        let to_half = |v: f32| { let (b, a) = (v.to_bits(), v.abs()); let sign = (b >> 31 << 15) as u16; if a < 6.2e-5 { sign | (a * 16_777_216.0).round() as u16 } else { sign | (((b >> 23 & 255) - 112) << 10 | b >> 13 & 1023) as u16 } };
+        let mut b = vec![0u8; 4096 + 1024];
+        let put = |b: &mut Vec<u8>, at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        b[1] = 1;
+        put(&mut b, 4, 1);
+        put(&mut b, 16, 300);
+        b[20] = 1;
+        for (at, v) in [(0, 300), (4, 300), (8, 256), (12, 2), (16, 80f32.to_bits()), (20, 12), (24, 32767), (32, 1), (36, 1)] {
+            put(&mut b, 4096 + at, v);
+        }
+        b.extend(44u32.to_le_bytes());
+        let centers = [[1.0f32, 0.0, 2.0], [15.0, 1.0, 3.0]];
+        centers.iter().flatten().for_each(|v| b.extend(v.to_le_bytes()));
+        for i in 0..s.len() {
+            let c = centers[i / 256];
+            (0..3).for_each(|k| b.extend((((s.pos[i][k] - c[k]) / 40.0 * 32767.0).round() as i32 + 32767).to_le_bytes().iter().take(2)));
+            s.size[i].iter().chain(&s.turn[i]).for_each(|v| b.extend(to_half(*v).to_le_bytes()));
+            b.extend(s.col[i]);
+            b.push(byte(s.alpha[i]));
+        }
+        same(&s, &back("a.ksplat", &b).unwrap(), 2e-3);
+
+        // SOG of version 2, as a zip file and as a folder.
+        let side = 18u32;
+        let code: Vec<f32> = (0..256).map(|v| v as f32 / 255.0 * 6.0 - 7.0).collect();
+        let tint: Vec<f32> = (0..256).map(|v| (v as f32 / 255.0 - 0.5) / C0).collect();
+        let web = |f: &dyn Fn(usize) -> [u8; 4]| {
+            let img = image::RgbaImage::from_fn(side, side, |x, y| image::Rgba(if (y * side + x) < 300 { f((y * side + x) as usize) } else { [0; 4] }));
+            let mut o = std::io::Cursor::new(vec![]);
+            img.write_to(&mut o, image::ImageFormat::WebP).unwrap();
+            o.into_inner()
+        };
+        let place = |i: usize, k: usize| { let v = s.pos[i][k]; (((v.signum() * (v.abs() + 1.0).ln()) + 4.0) / 8.0 * 65535.0).round() as u16 };
+        let files = [
+            ("l.webp", web(&|i| [place(i, 0) as u8, place(i, 1) as u8, place(i, 2) as u8, 255])),
+            ("u.webp", web(&|i| [(place(i, 0) >> 8) as u8, (place(i, 1) >> 8) as u8, (place(i, 2) >> 8) as u8, 255])),
+            ("s.webp", web(&|i| { let c = s.size[i].map(|v| byte((v.ln() + 7.0) / 6.0)); [c[0], c[1], c[2], 255] })),
+            ("q.webp", web(&|i| {
+                let q = s.turn[i];
+                let largest = (0..4).max_by(|a, b| q[*a].abs().total_cmp(&q[*b].abs())).unwrap();
+                let v: Vec<u8> = (0..4).filter(|k| *k != largest).map(|k| byte((q[k] * q[largest].signum() * std::f32::consts::SQRT_2 + 1.0) / 2.0)).collect();
+                [v[0], v[1], v[2], 252 + largest as u8]
+            })),
+            ("c.webp", web(&|i| [s.col[i][0], s.col[i][1], s.col[i][2], byte(s.alpha[i])])),
+        ];
+        let meta = serde_json::to_vec(&serde_json::json!({"version": 2, "count": 300, "means": {"mins": [-4, -4, -4], "maxs": [4, 4, 4], "files": ["l.webp", "u.webp"]}, "scales": {"codebook": code, "files": ["s.webp"]}, "quats": {"files": ["q.webp"]}, "sh0": {"codebook": tint, "files": ["c.webp"]}})).unwrap();
+        let folder = d.join("sog");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        for (n, b) in files.iter().map(|(n, b)| (*n, b)).chain([("meta.json", &meta)]) {
+            std::fs::write(folder.join(n), b).unwrap();
+            z.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut z, b).unwrap();
+        }
+        same(&s, &back("a.sog", &z.finish().unwrap().into_inner()).unwrap(), 2e-3);
+        same(&s, &read(&folder).unwrap(), 2e-3);
+
+        // What isn't splats says so, and what is broken never brings the program down.
+        let why = |r: Result<Splats>| format!("{:#}", r.err().unwrap());
+        assert!(why(back("mesh.ply", b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0123456789ab")).contains("ordinary point cloud"));
+        assert!(why(back("note.txt", b"hello")).contains(".ksplat"));
+        for f in ["a.ply", "a.spz", "a.ksplat", "a.sog"] {
+            let b = std::fs::read(d.join(f)).unwrap();
+            for part in [20, b.len() / 3, b.len() - 9] {
+                assert!(back(&format!("cut-{f}"), &b[..part]).is_err(), "{f} {part}");
+            }
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
 }

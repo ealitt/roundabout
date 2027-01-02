@@ -19,7 +19,7 @@ Connect it:
 6. Build higher only if `placed_share` is at least 0.9 **and** the picture is whole. Otherwise the fix is better photos, not a higher level.
 7. Ask the person for one measured length, then `edit_scan` with `length`. **Never guess a size.** Photos carry no scale.
 8. `clean_scan` when the person wants fewer triangles, a tidier surface or even squares. See below.
-9. `export_scan`: `.3mf` for printing, `.obj` or `.glb` for color.
+9. `export_scan`: `.3mf` for printing, `.obj` or `.glb` for color. For points in place of a surface, `export_points`.
 
 To try it out, `list_examples` gives five sets of photos and a video that come with the app. When a
 build fails or looks wrong, `read_log` has every step, its time and what the graphics card said; `of:
@@ -45,10 +45,26 @@ what the others found as a guide. Every level has one, Extra has two. On a graph
 about a fifth to "Measuring depth"; on the processor alone nearer half to the whole build.
 
 `controls: {"flash": true}` (command line: `--flash`) places all photos at once, the way of FlashSfM, in place of
-one after the other. Use it for many photos, or when "Placing the photos" takes long. The scan is built from
+one after the other. On a graphics card, Apple's included, its heaviest steps run there. Use it for many photos, or when "Placing the photos" takes long. The scan is built from
 somewhat fewer shared details, so leave it off for the finest result. If it places fewer than six of ten photos,
 the usual way takes over. The report's `placed_by` says which one it was. Its authors say that it can
 lose photos with repeating patterns or little overlap, so compare `placed` there.
+
+## Points, and Gaussian splats
+
+Both are apart from the way from photos to a model. Neither changes a scan.
+
+- `export_points` writes a finished scan as a cloud of points, turned, cropped and at its size. `from: "surface"`
+  spreads them evenly over the model; `"measured"` gives what the photos measured, with its gaps.
+- `splats_to_points` reads a file of Gaussian splats (`.ply`, `.sog`, `.splat`, `.ksplat`, `.spz`) and writes points on the
+  surface they show. It leaves out fog, insides, loose specks and the far background. `background: true` keeps the
+  surroundings, `surface: false` keeps everything. Splats carry no scale, so neither does the cloud.
+
+Both write `.ply`, `.xyz`, `.pcd`, `.las` or `.glb`. Every point has one plain color. `color: "#d08040"` gives all of them one,
+`"none"` leaves color out, which makes a PLY file a tenth smaller. `count` is about how many points: 50,000 to 200,000 draw quickly
+anywhere, 1,000,000 keeps fine detail. Ask what program the person will open it in before you pick a kind.
+
+Command line: `points ID FILE` and `splats FILE FILE`.
 
 ## Cleaning up
 
@@ -104,7 +120,7 @@ them, and never create the note that says they did. `"auto"` and points use SAM 
 ## Rules
 
 - `delete_scan` and `delete_all_scans` delete for good. Only when the person asked for exactly that.
-- `export_scan` won't write over a file unless `replace` is true. Ask first.
+- `export_scan`, `export_points` and `splats_to_points` won't write over a file unless `replace` is true. Ask first.
 - One build runs at a time.
 
 ## Working on the code

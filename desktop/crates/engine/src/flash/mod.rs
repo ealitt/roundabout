@@ -8,9 +8,10 @@
 //!
 //! What was changed, for all files of this folder: rewritten in Rust; details and matches
 //! come from Roundabout's own steps on any graphics card, or the processor's cores where
-//! there is none; a match has to be the nearest both ways; everything after the matches runs
-//! on the processor's cores in long numbers; the search for a pair's geometry stops early;
-//! the lens search looks at the focal length first and the bend after; photos with a known
+//! there is none; a match has to be the nearest both ways; on a card, comparing, the search
+//! for a pair's geometry and the fit of many photos run as shaders (near.wgsl, pairs.wgsl and
+//! fit.wgsl, which are ports too), and everything else on the processor's cores in long
+//! numbers, where the search for a pair's geometry stops early; the lens search looks at the focal length first and the bend after; photos with a known
 //! focal length, and more than one lens, are allowed. The Gaussian trainer, the photo
 //! decoder and the settings for aspect ratio and principal point are left out.
 pub mod bundle;

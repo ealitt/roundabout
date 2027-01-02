@@ -5,6 +5,7 @@ mod icons;
 mod log_panel;
 mod looking;
 mod models_dialog;
+pub mod points;
 mod result;
 mod settings;
 mod setup;
@@ -134,6 +135,10 @@ pub enum Msg {
     /// A clean-up of the scan with this id, done or taken back. None: stopped.
     Cleaned(String, Box<Option<std::result::Result<(Entry, Scan, Ready), String>>>),
     Files(Vec<PathBuf>),
+    /// A file of splats, where to write a cloud of points, and how that went. None: stopped.
+    Splats(PathBuf),
+    PointsTo(PathBuf),
+    PointsDone(Option<std::result::Result<String, String>>),
 }
 /// Sends news to the window and wakes it.
 #[derive(Clone)]
@@ -194,6 +199,7 @@ pub struct App {
     /// The log as shown, and how long it was then.
     shown: (usize, Vec<String>),
     pub sam3: models_dialog::Sam3Dialog,
+    pub points: points::PointsDialog,
     pub about: bool,
     post: Post,
     news: Receiver<Msg>,
@@ -265,6 +271,7 @@ impl App {
             shown: (0, vec![]),
             logo: cc.egui_ctx.load_texture("logo", logo(), egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear))),
             sam3: Default::default(),
+            points: Default::default(),
             about: false,
             post: Post(tx, cc.egui_ctx.clone()),
             news,
@@ -681,6 +688,7 @@ impl App {
                         Err(e) => self.clicking.note = e,
                     }
                 }
+                Msg::Step("points file", inside, note) => self.points.at = (inside, note),
                 Msg::Step("clean", inside, note) => {
                     if let Some((_, n, f)) = self.open.as_mut().and_then(|o| o.cleaning.as_mut()) {
                         (*n, *f) = (note, inside);
@@ -748,6 +756,9 @@ impl App {
                     }
                 }
                 Msg::Files(f) => self.add(f),
+                Msg::Splats(f) => (self.points.file, self.points.told) = (Some(f), None),
+                Msg::PointsTo(f) => self.save_points(f),
+                Msg::PointsDone(r) => (self.points.job, self.points.told) = (None, r),
             }
         }
     }
@@ -889,6 +900,7 @@ impl App {
             }
         }
         self.settings_box(&ctx);
+        self.points_box(&ctx);
         self.look_large(&ctx);
         if let Some(post) = self.sam3.window(&ctx, &self.post) {
             self.aside(post);

@@ -2,6 +2,7 @@
 //! saved scan.
 use anyhow::Result;
 use roundabout_engine::clean::Clean;
+use roundabout_engine::fuse::Cloud;
 use roundabout_engine::gpu::{cards, Gpu};
 use roundabout_engine::job::Job;
 use roundabout_engine::log;
@@ -9,6 +10,7 @@ use roundabout_engine::library::{self, Entry};
 use roundabout_engine::model::Scan;
 use roundabout_engine::models::data_dir;
 use roundabout_engine::pipeline::{self, Input, Settings};
+use roundabout_engine::points::{self, From};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -46,6 +48,15 @@ pub fn name_for(inputs: &[Input]) -> String {
     }
     let from = if first.is_video() { first.path.file_stem() } else { first.path.parent().and_then(|p| p.file_name()) };
     from.map(|n| n.to_string_lossy().replace(['_', '-'], " ").trim().to_string()).filter(|n| !n.is_empty()).unwrap_or("Scan".into())
+}
+
+/// Points of a saved scan, and whether they are in millimeters.
+pub fn scan_points(id: &str, from: From, count: usize) -> Result<(Cloud, bool)> {
+    let (_, mut s) = library::open(id)?;
+    if from == From::Measured {
+        s.points = library::points(id)?;
+    }
+    Ok((points::of_scan(&s, from, count)?, s.edits.mm_per_unit.is_some()))
 }
 
 pub struct Request {

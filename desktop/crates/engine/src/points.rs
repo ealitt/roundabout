@@ -140,19 +140,31 @@ pub fn thin(all: &Cloud, count: usize) -> Cloud {
     for i in (1..order.len()).rev() {
         order.swap(i, (rng.next() * (i + 1) as f64) as usize);
     }
+    // The distance is looked for on a part of the blocks of space alone when there are many.
+    let part = |p: &[f32; 3]| p.iter().zip(&lo).fold(7u32, |h, (v, l)| (h ^ ((v - l) / long * 24.0) as u32).wrapping_mul(0x9E37_79B1).rotate_left(13)) % 8 == 0;
+    let some: Vec<u32> = if all.len() > 400_000 { order.iter().copied().filter(|i| part(&all.pos[*i as usize])).collect() } else { vec![] };
+    let (try_on, want) = if some.len() > 50_000 { (&some, count as f32 * some.len() as f32 / all.len() as f32) } else { (&order, count as f32) };
     // On a surface the number falls with the square of the distance.
     let mut r = long * (1.5 / count as f32).sqrt();
     let (mut low, mut high) = (0.0f32, f32::MAX);
-    let mut best = spaced(&all.pos, &order, lo, r);
-    for _ in 0..9 {
-        let n = best.len() as f32 / count as f32;
-        if (0.95..=1.05).contains(&n) {
+    let mut best = vec![];
+    for _ in 0..12 {
+        best = spaced(&all.pos, try_on, lo, r);
+        let n = best.len() as f32 / want;
+        if (0.97..=1.03).contains(&n) {
             break;
         }
         if n > 1.0 { low = low.max(r) } else { high = high.min(r) }
         let next = r * n.sqrt().clamp(0.1, 10.0);
         r = if next > low && next < high { next } else { (low + high) / 2.0 };
+    }
+    if try_on.len() < order.len() {
         best = spaced(&all.pos, &order, lo, r);
+        // The part may have been a little more crowded than the whole.
+        let n = best.len() as f32 / count as f32;
+        if !(0.97..=1.03).contains(&n) {
+            best = spaced(&all.pos, &order, lo, r * n.sqrt());
+        }
     }
     best.truncate((count as f64 * 1.05) as usize + 1);
     best.sort_unstable();

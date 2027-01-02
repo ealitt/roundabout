@@ -35,6 +35,20 @@ impl Agent {
     }
 }
 
+/// A file of splats that lie on a ball of radius 1.
+fn ball_of_splats(to: &std::path::Path) {
+    let n = 8000;
+    let names = ["x", "y", "z", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"];
+    let mut o = format!("ply\nformat binary_little_endian 1.0\nelement vertex {n}\n{}end_header\n", names.map(|n| format!("property float {n}\n")).concat()).into_bytes();
+    for i in 0..n {
+        let z = 1.0 - (2 * i + 1) as f32 / n as f32;
+        let (r, t) = ((1.0 - z * z).sqrt(), i as f32 * 2.399_963);
+        let (x, y) = (r * t.cos(), r * t.sin());
+        [x, y, z, 1.0, -1.0, -1.0, 4.0, -3.8, -3.8, -6.0, 1.0 + z, -y, x, 0.0].iter().for_each(|v| o.extend(v.to_le_bytes()));
+    }
+    std::fs::write(to, o).unwrap();
+}
+
 #[test]
 fn an_agent_can_find_its_way() {
     let data = std::env::temp_dir().join(format!("roundabout-mcp-{}", std::process::id()));
@@ -43,7 +57,7 @@ fn an_agent_can_find_its_way() {
     assert_eq!(a.ask("initialize", json!({"protocolVersion": "2025-06-18"}))["serverInfo"]["name"], "roundabout");
     writeln!(a.1, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
     let tools = a.ask("tools/list", json!({}))["tools"].as_array().unwrap().len();
-    assert_eq!(tools, 17);
+    assert_eq!(tools, 19);
     let six = a.fine("list_examples", json!({}));
     assert!(six["examples"].as_array().unwrap().len() == 6 && std::path::Path::new(six["examples"][0]["path"].as_str().unwrap()).is_dir());
     assert!(a.call("read_log", json!({}))["content"][0]["text"].as_str().unwrap().contains("Roundabout for agents"));
@@ -63,6 +77,17 @@ fn an_agent_can_find_its_way() {
     let b = a.fine("start_build", json!({"paths": [photo]}))["build"].clone();
     let end = a.fine("wait_for_build", json!({"build": b, "seconds": 20}));
     assert_eq!((end["state"].as_str(), end["problem"]["code"].as_str()), (Some("problem"), Some("unreadable")), "{end}");
+
+    let (splats, cloud) = (data.join("ball.ply"), data.join("ball points.ply"));
+    ball_of_splats(&splats);
+    a.refused("splats_to_points", json!({"file": splats, "path": "cloud.ply"}), "full path");
+    a.refused("splats_to_points", json!({"file": photo, "path": cloud}), "not a file of splats");
+    a.refused("splats_to_points", json!({"file": splats, "path": cloud, "color": "reddish"}), "six digits");
+    let got = a.fine("splats_to_points", json!({"file": splats, "path": cloud, "count": 5000, "color": "#20c040"}));
+    assert!((4500..5600).contains(&got["points"].as_u64().unwrap()) && (got["to"][2].as_f64().unwrap() - 1.0).abs() < 0.03, "{got}");
+    a.refused("splats_to_points", json!({"file": splats, "path": cloud}), "already there");
+    // A cloud of points is not a file of splats, and says so.
+    a.refused("splats_to_points", json!({"file": cloud, "path": data.join("again.ply")}), "ordinary point cloud");
 
     if let Some(photos) = std::env::var_os("ROUNDABOUT_TEST_PHOTOS") {
         let photos = photos.to_string_lossy().into_owned();
@@ -86,6 +111,12 @@ fn an_agent_can_find_its_way() {
         let to = data.join("hound.3mf");
         a.fine("export_scan", json!({"scan": id, "path": to}));
         a.refused("export_scan", json!({"scan": id, "path": to}), "already there");
+        for (from, kind) in [("surface", "las"), ("measured", "ply")] {
+            let got = a.fine("export_points", json!({"scan": id, "path": data.join(format!("hound.{kind}")), "from": from, "count": 20000}));
+            // The size that was set holds for the points too. Noise may stick out a little.
+            let tall = got["to"][2].as_f64().unwrap() - got["from"][2].as_f64().unwrap();
+            assert!(got["points"].as_u64().unwrap() > 15000 && got["millimeters"] == true && (tall - 80.0).abs() < 4.0, "{got}");
+        }
         a.fine("delete_scan", json!({"scan": id}));
         assert!(a.fine("list_scans", json!({}))["scans"].as_array().unwrap().is_empty());
     }
