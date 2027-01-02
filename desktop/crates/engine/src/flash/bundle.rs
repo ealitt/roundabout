@@ -583,6 +583,49 @@ mod tests {
             assert_eq!((ax.len(), b.lens[0][5]), (bx.len(), 0.0));
         }
     }
+    /// Not a test: says from how many photos on the card is quicker.
+    /// cargo test --release -p roundabout-engine --lib -- --ignored --nocapture how_long
+    #[test]
+    #[ignore]
+    fn how_long_the_fit_takes() {
+        let card = Gpu::open(true);
+        for n in [60usize, 120, 240, 480] {
+            let mut g = Rng(8);
+            let mut off = |s: f64| (g.next() - 0.5) * s;
+            let truth = Cameras {
+                r: (0..n).map(|i| rodrigues(&[0.2 * (i % 5) as f64, std::f64::consts::TAU * i as f64 / n as f64, 0.05])).collect(),
+                c: vec![],
+                lens: vec![[1.1, 0.0, 0.0, 0.0, 0.0, 0.0]],
+                of: vec![0; n],
+                size: vec![1600.0; n],
+                mid: vec![[800.0, 600.0]; n],
+            };
+            let truth = Cameras { c: truth.r.iter().map(|r| scale(&r[2], -3.0)).collect(), ..truth };
+            let x: Vec<V3> = (0..n * 40).map(|_| [off(1.4), off(1.4), off(1.4)]).collect();
+            let mut tr = Tracks { start: vec![0], ..Default::default() };
+            for (t, x) in x.iter().enumerate() {
+                for k in 0..8 {
+                    let p = (t * 13 + k * (1 + t % 7)) % n;
+                    let q = truth.see(p, &[0.0; 2], x, 1.0);
+                    tr.photo.push(p as u32);
+                    tr.feature.push(t as u32);
+                    tr.xy.push([q.e[0] + off(0.4), q.e[1] + off(0.4)]);
+                }
+                tr.start.push(tr.photo.len());
+            }
+            let mut at = truth.clone();
+            (0..n).for_each(|i| at.c[i] = add(&at.c[i], &[off(0.05), off(0.05), off(0.05)]));
+            let how = How { rounds: 10, scale: 2.0, tolerance: 0.0, damp: 1e-4, turns_fixed: false, lens: PLAIN };
+            for _ in 0..2 {
+                let t = std::time::Instant::now();
+                let (_, _, a) = by_cores(&tr, &at, &x, &how);
+                let cores = t.elapsed().as_secs_f64();
+                let t = std::time::Instant::now();
+                let b = card.as_ref().and_then(|g| crate::gpu::fit::adjust(g, &tr, &at, &x, &how).ok());
+                println!("check: fit of {n} photos: processor {cores:.2} s, {a:.3} px; card {:.2} s, {:?} px", t.elapsed().as_secs_f64(), b.map(|b| b.2));
+            }
+        }
+    }
     /// The largest difference between how photos stand to each other, and between lenses.
     fn off_by(a: &Cameras, b: &Cameras) -> f64 {
         let size = |c: &Cameras| norm(&sub(&c.c[0], &c.c[7]));
