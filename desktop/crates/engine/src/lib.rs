@@ -23,6 +23,7 @@ pub mod paint;
 pub mod photos;
 pub mod picture;
 pub mod pipeline;
+pub mod points;
 pub mod poisson;
 pub mod quality;
 pub mod segment;

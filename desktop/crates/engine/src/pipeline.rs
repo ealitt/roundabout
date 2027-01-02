@@ -392,8 +392,9 @@ pub fn build(inputs: &[Input], settings: &Settings, gpu: Option<&Gpu>, work: &Pa
         moved: through > MOVED,
         guessed,
     };
+    let points = ready.measured_points();
     job.log(format!("Done in {:.1} s: {} triangles, closed: {}", facts.seconds, facts.triangles, facts.closed));
-    Ok(Built { scan: Scan { solid: mesh, wrapped, cleaned: None, eyes, facts, edits: Edits::default() }, sorted })
+    Ok(Built { scan: Scan { solid: mesh, wrapped, cleaned: None, eyes, facts, edits: Edits::default(), points: Some(std::sync::Arc::new(points)) }, sorted })
 }
 
 /// A quick look at the pictures before a build: how sharp each is, from small copies.

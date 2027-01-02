@@ -1,6 +1,7 @@
 //! A finished model and the edits on it. Edits are kept apart from the geometry, so each one
 //! can be undone and every export starts from the same clean solid.
 use crate::clean::Cleaned;
+use crate::fuse::Cloud;
 use crate::math::*;
 use crate::object::Report;
 use crate::paint::Wrapped;
@@ -90,6 +91,8 @@ pub struct Scan {
     pub eyes: Vec<Eye>,
     pub facts: Facts,
     pub edits: Edits,
+    /// What the photos measured, in the frame of `solid`. Older scans don't have it.
+    pub points: Option<std::sync::Arc<Cloud>>,
 }
 
 /// The model as it leaves the app: turned, cropped and closed, in millimeters when a size is
@@ -103,6 +106,8 @@ pub struct Finished {
     pub quads: bool,
     pub check: Check,
     pub millimeters: bool,
+    /// What became 0, 0, 0, after the turn, and how much larger it is than the scan.
+    pub from: ([f32; 3], f32),
 }
 
 impl Scan {
@@ -171,7 +176,22 @@ impl Scan {
         if let Some(p) = &mut pic {
             set(&mut p.pos);
         }
-        Finished { check: solid::inspect(&m), solid: m, wrapped: pic, caps, quads, millimeters: e.mm_per_unit.is_some() }
+        Finished { check: solid::inspect(&m), solid: m, wrapped: pic, caps, quads, millimeters: e.mm_per_unit.is_some(), from: (c, s) }
+    }
+    /// Points in the frame of the solid as they stand in the finished model.
+    pub fn place_points(&self, all: &Cloud, f: &Finished) -> Cloud {
+        let pos = solid::place(&all.pos, &self.edits.turn, [0.0; 3], 1.0, [0.0; 3]);
+        // A point on the crop's edge is in; noise around the edges of the whole model is too.
+        let (lo, hi) = self.edits.crop.map_or(([f32::MIN; 3], [f32::MAX; 3]), |(lo, hi)| {
+            let (a, b) = self.turned();
+            let slack = |k: usize| (b[k] - a[k]) * 1e-4;
+            (std::array::from_fn(|k| if lo[k] > a[k] + slack(k) { lo[k] } else { f32::MIN }), std::array::from_fn(|k| if hi[k] < b[k] - slack(k) { hi[k] } else { f32::MAX }))
+        });
+        let inside: Vec<u32> = (0..pos.len() as u32).filter(|i| (0..3).all(|a| { let v = pos[*i as usize][a]; v >= lo[a] && v <= hi[a] })).collect();
+        let nrm = solid::place(&all.nrm, &self.edits.turn, [0.0; 3], 1.0, [0.0; 3]);
+        let mut out = crate::points::pick(&Cloud { pos, nrm, col: all.col.clone() }, &inside);
+        out.pos.iter_mut().for_each(|p| *p = std::array::from_fn(|a| (p[a] - f.from.0[a]) * f.from.1));
+        out
     }
 }
 
@@ -233,7 +253,7 @@ pub mod tests {
         let uv = m.pos.iter().map(|p| [(p[0] + 1.0) / 2.0, p[2] / 2.0]).collect();
         let picture = std::sync::Arc::new(image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([x as u8 * 4, y as u8 * 4, 90])));
         let wrapped = Some(Wrapped { pos: m.pos.clone(), uv, tri: m.tri.clone(), picture, bumps: None });
-        Scan { solid: m, wrapped, cleaned: None, eyes: vec![], facts: Facts::default(), edits: Edits::default() }
+        Scan { solid: m, wrapped, cleaned: None, eyes: vec![], facts: Facts::default(), edits: Edits::default(), points: None }
     }
 
     #[test]

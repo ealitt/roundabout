@@ -328,10 +328,14 @@ fn build(tr: &Tracks, by_photo: &[Vec<(u32, u32)>], at: &Cameras, x: &[V3], damp
     Round { obs, w, inv, g, s, rhs, cost }
 }
 
+/// From here on the card is quicker. Measured on an M1 with 10 rounds: 60 photos take the
+/// processor 0.16 s and the chip 0.49, 120 photos 0.7 and 0.6, 480 photos 6.0 and 1.8.
+pub const MANY: usize = 120;
+
 /// → the new cameras and points, and how far off they are in pixels. On the graphics card
-/// where there is one.
+/// where there is one and the photos are many.
 pub fn adjust(gpu: Option<&Gpu>, tr: &Tracks, at: &Cameras, x: &[V3], how: &How) -> (Cameras, Vec<V3>, f64) {
-    if let Some(Ok(a)) = gpu.filter(|g| g.alive()).map(|g| crate::gpu::fit::adjust(g, tr, at, x, how)) {
+    if let Some(Ok(a)) = gpu.filter(|g| g.alive() && at.r.len() >= MANY).map(|g| crate::gpu::fit::adjust(g, tr, at, x, how)) {
         return a;
     }
     by_cores(tr, at, x, how)

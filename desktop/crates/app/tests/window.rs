@@ -214,7 +214,7 @@ fn a_model_too_large_for_one_piece_of_memory_shows() {
         t[0] = wrapped.pos.len() as u32 - 1;
     }
     assert!(wrapped.pos.len() * 36 > 256 << 20);
-    let scan = Scan { cleaned: None, solid: Mesh { col: vec![[200, 30, 30]; pos.len()], pos, tri }, wrapped: Some(wrapped), eyes: vec![], facts: Facts::default(), edits: Edits::default() };
+    let scan = Scan { cleaned: None, solid: Mesh { col: vec![[200, 30, 30]; pos.len()], pos, tri }, wrapped: Some(wrapped), eyes: vec![], facts: Facts::default(), edits: Edits::default(), points: None };
     let entry = Entry { cleaned: None, id: "large".into(), name: "Large".into(), made: 0, inputs: vec![], settings: Default::default(), sorted: Default::default(), facts: Facts::default(), edits: Edits::default(), eyes: vec![] };
     let mut h = window(vec![]);
     // The other test may have left its own choices.

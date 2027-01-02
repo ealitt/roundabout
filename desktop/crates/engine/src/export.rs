@@ -243,7 +243,7 @@ fn glb(f: &Finished, name: &str) -> Result<Vec<u8>> {
             at["TEXCOORD_0"] = json!(add(put(raw(&mut uv.iter().flatten().copied()), Some(34962)), 5126, uv.len(), "VEC2", json!({})));
         } else {
             // glTF wants colors in linear light, and four bytes each.
-            let light: Vec<u8> = (0..256).map(|v| { let s = v as f32 / 255.0; ((if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }) * 255.0).round() as u8 }).collect();
+            let light = linear();
             let c: Vec<u8> = m.col.iter().flat_map(|c| [light[c[0] as usize], light[c[1] as usize], light[c[2] as usize], 255]).collect();
             at["COLOR_0"] = json!(add(put(c, Some(34962)), 5121, m.col.len(), "VEC4", json!({"normalized": true})));
         }
@@ -284,7 +284,15 @@ fn glb(f: &Finished, name: &str) -> Result<Vec<u8>> {
     head["accessors"] = json!(access);
     head["bufferViews"] = json!(views);
     head["buffers"] = json!([{"byteLength": bin.len()}]);
-    let mut text = serde_json::to_vec(&head)?;
+    pack_glb(&head, bin)
+}
+/// What each step of a color is in linear light.
+pub fn linear() -> Vec<u8> {
+    (0..256).map(|v| { let s = v as f32 / 255.0; ((if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }) * 255.0).round() as u8 }).collect()
+}
+/// Both parts of a GLB file. `bin` has a length of whole fours.
+pub fn pack_glb(head: &serde_json::Value, bin: Vec<u8>) -> Result<Vec<u8>> {
+    let mut text = serde_json::to_vec(head)?;
     while text.len() % 4 != 0 {
         text.push(b' ');
     }

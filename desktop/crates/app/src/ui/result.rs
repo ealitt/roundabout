@@ -7,7 +7,7 @@ use roundabout_engine::model::{Edits, Scan};
 use roundabout_engine::quality::LEVELS;
 
 fn copy(s: &Scan) -> Scan {
-    Scan { solid: s.solid.clone(), wrapped: s.wrapped.clone(), cleaned: s.cleaned.clone(), eyes: vec![], facts: s.facts.clone(), edits: s.edits }
+    Scan { solid: s.solid.clone(), wrapped: s.wrapped.clone(), cleaned: s.cleaned.clone(), eyes: vec![], facts: s.facts.clone(), edits: s.edits, points: s.points.clone() }
 }
 
 impl App {

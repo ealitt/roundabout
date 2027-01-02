@@ -1,6 +1,7 @@
 //! Finished scans on this computer: one folder each, so that a person can find, copy or
 //! delete them without the app too.
 use crate::clean::{Cleaned, Done};
+use crate::fuse::Cloud;
 use crate::model::{Edits, Eye, Facts, Scan};
 use crate::models::data_dir;
 use crate::paint::Wrapped;
@@ -67,6 +68,9 @@ pub fn save(scan: &Scan, name: &str, inputs: &[Input], settings: &Settings, sort
     if let Some(w) = &scan.wrapped {
         crate::export::write(&d.join("color.jpg"), &crate::export::jpeg(&w.picture)?)?;
     }
+    if let Some(c) = &scan.points {
+        crate::export::write(&d.join("points.bin"), &pack_points(c))?;
+    }
     cover(scan, &e.id)?;
     // Last, so that a folder with this file in it is whole.
     write(&e)?;
@@ -117,8 +121,16 @@ pub fn open(id: &str) -> Result<(Entry, Scan)> {
         }
         None => None,
     };
-    let scan = Scan { solid, wrapped, cleaned, eyes: e.eyes.clone(), facts: e.facts.clone(), edits: e.edits };
+    let scan = Scan { solid, wrapped, cleaned, eyes: e.eyes.clone(), facts: e.facts.clone(), edits: e.edits, points: None };
     Ok((e, scan))
+}
+/// The measured points of a scan. They are large and seldom used, so `open` leaves them out.
+pub fn points(id: &str) -> Result<Option<std::sync::Arc<Cloud>>> {
+    let p = path_of(id)?.join("points.bin");
+    if !p.exists() {
+        return Ok(None);
+    }
+    Ok(Some(std::sync::Arc::new(unpack_points(&std::fs::read(p)?).context("The saved points are damaged")?)))
 }
 pub fn change(id: &str, name: Option<&str>, edits: Option<Edits>) -> Result<Entry> {
     let mut e = read(id)?;
@@ -147,6 +159,29 @@ pub fn clear() -> Result<usize> {
 /// What the scans take up on the disk, in bytes.
 pub fn size() -> u64 {
     list().iter().filter_map(|e| std::fs::read_dir(path_of(&e.id).ok()?).ok()).flatten().flatten().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum()
+}
+
+const POINTS: &[u8; 8] = b"RNDPTS01";
+/// 18 bytes a point: where it is, its direction in steps of 1/127, its color.
+fn pack_points(c: &Cloud) -> Vec<u8> {
+    let mut o = POINTS.to_vec();
+    o.extend((c.len() as u64).to_le_bytes());
+    o.extend_from_slice(bytemuck::cast_slice(&c.pos));
+    c.nrm.iter().for_each(|n| o.extend(n.map(|v| (v * 127.0).round() as i8 as u8)));
+    o.extend_from_slice(bytemuck::cast_slice(&c.col));
+    o
+}
+fn unpack_points(b: &[u8]) -> Option<Cloud> {
+    let b = b.strip_prefix(POINTS)?;
+    let n = u64::from_le_bytes(b.get(..8)?.try_into().ok()?) as usize;
+    let b = b.get(8..).filter(|b| n.checked_mul(18) == Some(b.len()))?;
+    let (pos, rest) = b.split_at(n * 12);
+    let (nrm, col) = rest.split_at(n * 3);
+    Some(Cloud {
+        pos: pos.chunks_exact(12).map(bytemuck::pod_read_unaligned).collect(),
+        nrm: nrm.chunks_exact(3).map(|v| std::array::from_fn(|k| v[k] as i8 as f32 / 127.0)).collect(),
+        col: col.chunks_exact(3).map(|v| [v[0], v[1], v[2]]).collect(),
+    })
 }
 
 const MARK: &[u8; 8] = b"RNDABT01";

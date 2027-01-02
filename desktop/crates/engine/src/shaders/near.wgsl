@@ -1,140 +1,160 @@
-// Nearest neighbors of byte descriptors for many pairs of photos in one job. The sums run in
-// whole numbers small enough to be exact in f32, so the answer is the processor's.
+// Which details of many pairs of photos belong together, in one job. The sums run in whole
+// numbers small enough to be exact in f32, so the answer is the processor's.
 //
-// tile: one workgroup takes 64 rows of photo A and streams all of photo B past them, 64 at a
-// time. Apple's chips use near.metal for this step. columns: joins what the workgroups of a
-// pair found for each column. settle: keeps what is nearest both ways and clearly so.
+// nearest: one workgroup takes 64 rows of photo A past all of photo B. Every thread reads
+// what it multiplies straight from memory, 4 rows with 8, and waits for nobody: on Apple's
+// chips that is several times as fast as sharing rows through workgroup memory. settle: a
+// row that clearly has one nearest is checked the other way around, against all of photo A.
 struct Pair {
   a: u32, na: u32, b: u32, nb: u32, // first row and rows of both photos in `words`
-  rows: u32, cols: u32, parts: u32, // where its records start
-  blocks: u32,                      // of 64 rows of A
+  rows: u32,                        // where its records start
 };
 @group(0) @binding(0) var<storage, read> pairs: array<Pair>;
-@group(0) @binding(1) var<storage, read> work: array<vec2<u32>>; // pair, block of 64
+@group(0) @binding(1) var<storage, read> work: array<vec2<u32>>; // pair, block of 64 rows
 @group(0) @binding(2) var<storage, read> words: array<vec4<u32>>; // 8 a row
 @group(0) @binding(3) var<storage, read> norms: array<f32>;
-@group(0) @binding(4) var<storage, read_write> rows: array<vec4<u32>>;  // best, its distance, the next one's
-@group(0) @binding(5) var<storage, read_write> parts: array<vec4<u32>>;
-@group(0) @binding(6) var<storage, read_write> cols: array<vec4<u32>>;
-@group(0) @binding(7) var<storage, read_write> out: array<atomic<u32>>;
+@group(0) @binding(4) var<storage, read_write> rows: array<vec2<u32>>; // nearest and its distance
+@group(0) @binding(5) var<storage, read_write> out: array<atomic<u32>>;
 struct Rule { ratio2: f32, count: u32 };
-@group(0) @binding(8) var<uniform> rule: Rule;
+@group(0) @binding(6) var<uniform> rule: Rule;
 
 const NONE = 0xffffffffu;
 const FAR = 3.4e38;
-struct Two { at: u32, d: f32, e: f32 };
-fn join(x: Two, y: Two) -> Two {
-  let won = y.d < x.d || (y.d == x.d && y.at < x.at);
-  return Two(select(x.at, y.at, won), min(x.d, y.d), min(min(x.e, y.e), max(x.d, y.d)));
+
+// What a thread found for its four rows: nearest, its distance and the next one's.
+var<workgroup> found: array<array<vec4<f32>, 4>, 64>;
+
+struct Best { at: vec4<u32>, d: vec4<f32>, e: vec4<f32> };
+fn join(x: Best, at: vec4<u32>, d: vec4<f32>) -> Best {
+  let won = d < x.d;
+  return Best(select(x.at, at, won), select(x.d, d, won), select(min(x.e, d), x.d, won));
 }
-fn pack(t: Two) -> vec4<u32> { return vec4<u32>(t.at, bitcast<u32>(t.d), bitcast<u32>(t.e), 0u); }
-fn unpack(v: vec4<u32>) -> Two { return Two(v.x, bitcast<f32>(v.y), bitcast<f32>(v.z)); }
 
-// Products: [0, 256) 64 rows of A, [256, 512) of B, 16 numbers of each. Then records.
-var<workgroup> sh: array<vec4<f32>, 1024>;
-fn keep(at: u32, t: Two) { sh[at] = vec4<f32>(select(f32(t.at), -1.0, t.at == NONE), t.d, t.e, 0.0); }
-fn held(at: u32) -> Two { let v = sh[at]; return Two(select(NONE, u32(max(v.x, 0.0)), v.x >= 0.0), v.y, v.z); }
-
-@compute @workgroup_size(16, 16)
-fn tile(@builtin(local_invocation_id) id: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
+@compute @workgroup_size(64)
+fn nearest(@builtin(local_invocation_index) t: u32, @builtin(workgroup_id) wid: vec3<u32>) {
   let w = work[wid.x];
   let p = pairs[w.x];
-  let tx = id.x;
-  let ty = id.y;
-  let t = ty * 16u + tx;
-  let row0 = w.y * 64u;
-  var run = Two(NONE, FAR, FAR);
-  let row = t / 4u;
-  let word = t % 4u;
-  for (var b0 = 0u; b0 < p.nb; b0 += 64u) {
-    var s0 = vec4<f32>(0.0);
-    var s1 = vec4<f32>(0.0);
-    var s2 = vec4<f32>(0.0);
-    var s3 = vec4<f32>(0.0);
-    for (var k = 0u; k < 8u; k++) {
-      var x = vec4<f32>(0.0);
-      var y = vec4<f32>(0.0);
-      if (row0 + row < p.na) { x = vec4<f32>(unpack4xU8(words[(p.a + row0 + row) * 8u + k][word])); }
-      if (b0 + row < p.nb) { y = vec4<f32>(unpack4xU8(words[(p.b + b0 + row) * 8u + k][word])); }
-      sh[t] = x;
-      sh[256u + t] = y;
-      workgroupBarrier();
-      for (var q = 0u; q < 4u; q++) {
-        let y0 = sh[256u + tx * 4u + q];
-        let y1 = sh[256u + (tx + 16u) * 4u + q];
-        let y2 = sh[256u + (tx + 32u) * 4u + q];
-        let y3 = sh[256u + (tx + 48u) * 4u + q];
-        let x0 = sh[ty * 4u + q];
-        let x1 = sh[(ty + 16u) * 4u + q];
-        let x2 = sh[(ty + 32u) * 4u + q];
-        let x3 = sh[(ty + 48u) * 4u + q];
-        s0 += vec4<f32>(dot(x0, y0), dot(x0, y1), dot(x0, y2), dot(x0, y3));
-        s1 += vec4<f32>(dot(x1, y0), dot(x1, y1), dot(x1, y2), dot(x1, y3));
-        s2 += vec4<f32>(dot(x2, y0), dot(x2, y1), dot(x2, y2), dot(x2, y3));
-        s3 += vec4<f32>(dot(x3, y0), dot(x3, y1), dot(x3, y2), dot(x3, y3));
-      }
-      workgroupBarrier();
+  let ty = t / 4u;
+  let tx = t % 4u;
+  let a = p.a + w.y * 64u + ty * 4u;
+  var best = Best(vec4<u32>(NONE), vec4<f32>(FAR), vec4<f32>(FAR));
+  let own = vec4<f32>(norms[a], norms[a + 1u], norms[a + 2u], norms[a + 3u]);
+  for (var j = tx * 8u; j < p.nb; j += 32u) {
+    let b = p.b + j;
+    var s0 = vec4<f32>(0.0); var s1 = vec4<f32>(0.0); var s2 = vec4<f32>(0.0); var s3 = vec4<f32>(0.0);
+    var r0 = vec4<f32>(0.0); var r1 = vec4<f32>(0.0); var r2 = vec4<f32>(0.0); var r3 = vec4<f32>(0.0);
+    for (var k = 0u; k < 32u; k++) {
+      let at = k >> 2u;
+      let c = k & 3u;
+      let a0 = vec4<f32>(unpack4xU8(words[a * 8u + at][c]));
+      let a1 = vec4<f32>(unpack4xU8(words[a * 8u + 8u + at][c]));
+      let a2 = vec4<f32>(unpack4xU8(words[a * 8u + 16u + at][c]));
+      let a3 = vec4<f32>(unpack4xU8(words[a * 8u + 24u + at][c]));
+      let b0 = vec4<f32>(unpack4xU8(words[b * 8u + at][c]));
+      let b1 = vec4<f32>(unpack4xU8(words[b * 8u + 8u + at][c]));
+      let b2 = vec4<f32>(unpack4xU8(words[b * 8u + 16u + at][c]));
+      let b3 = vec4<f32>(unpack4xU8(words[b * 8u + 24u + at][c]));
+      let b4 = vec4<f32>(unpack4xU8(words[b * 8u + 32u + at][c]));
+      let b5 = vec4<f32>(unpack4xU8(words[b * 8u + 40u + at][c]));
+      let b6 = vec4<f32>(unpack4xU8(words[b * 8u + 48u + at][c]));
+      let b7 = vec4<f32>(unpack4xU8(words[b * 8u + 56u + at][c]));
+      s0 += vec4<f32>(dot(a0, b0), dot(a0, b1), dot(a0, b2), dot(a0, b3));
+      s1 += vec4<f32>(dot(a1, b0), dot(a1, b1), dot(a1, b2), dot(a1, b3));
+      s2 += vec4<f32>(dot(a2, b0), dot(a2, b1), dot(a2, b2), dot(a2, b3));
+      s3 += vec4<f32>(dot(a3, b0), dot(a3, b1), dot(a3, b2), dot(a3, b3));
+      r0 += vec4<f32>(dot(a0, b4), dot(a0, b5), dot(a0, b6), dot(a0, b7));
+      r1 += vec4<f32>(dot(a1, b4), dot(a1, b5), dot(a1, b6), dot(a1, b7));
+      r2 += vec4<f32>(dot(a2, b4), dot(a2, b5), dot(a2, b6), dot(a2, b7));
+      r3 += vec4<f32>(dot(a3, b4), dot(a3, b5), dot(a3, b6), dot(a3, b7));
     }
-    var s = array<vec4<f32>, 4>(s0, s1, s2, s3);
-    // Each thread's four columns of a row, then a row's sixteen threads.
+    // The four rows side by side, one of B after the other.
+    for (var q = 0u; q < 4u; q++) {
+      if (j + q < p.nb) { best = join(best, vec4<u32>(j + q), own + norms[b + q] - 2.0 * vec4<f32>(s0[q], s1[q], s2[q], s3[q])); }
+    }
+    for (var q = 0u; q < 4u; q++) {
+      if (j + 4u + q < p.nb) { best = join(best, vec4<u32>(j + 4u + q), own + norms[b + 4u + q] - 2.0 * vec4<f32>(r0[q], r1[q], r2[q], r3[q])); }
+    }
+  }
+  for (var r = 0u; r < 4u; r++) { found[t][r] = vec4<f32>(select(f32(best.at[r]), -1.0, best.at[r] == NONE), best.d[r], best.e[r], 0.0); }
+  workgroupBarrier();
+  if (t < 16u) {
     for (var r = 0u; r < 4u; r++) {
-      var two = Two(NONE, FAR, FAR);
-      let i = ty + 16u * r;
-      for (var c = 0u; c < 4u; c++) {
-        let j = b0 + tx + 16u * c;
-        if (j < p.nb && row0 + i < p.na) { two = join(two, Two(j, norms[p.a + row0 + i] + norms[p.b + j] - 2.0 * s[r][c], FAR)); }
+      var v = found[t * 4u][r];
+      for (var q = 1u; q < 4u; q++) {
+        let o = found[t * 4u + q][r];
+        if (o.y < v.y) { v = vec4<f32>(o.x, o.y, min(v.y, o.z), 0.0); } else { v.z = min(v.z, o.y); }
       }
-      keep(i * 16u + tx, two);
+      let i = w.y * 64u + t * 4u + r;
+      // Two alike are never clearly apart, whichever came first.
+      if (i < p.na) { rows[p.rows + i] = vec2<u32>(select(NONE, u32(max(v.x, 0.0)), v.x >= 0.0 && v.y < rule.ratio2 * v.z), bitcast<u32>(v.y)); }
     }
-    workgroupBarrier();
-    if (t < 64u) { for (var q = 0u; q < 16u; q++) { run = join(run, held(t * 16u + q)); } }
-    workgroupBarrier();
-    for (var c = 0u; c < 4u; c++) {
-      var two = Two(NONE, FAR, FAR);
-      let j = tx + 16u * c;
-      for (var r = 0u; r < 4u; r++) {
-        let i = row0 + ty + 16u * r;
-        if (i < p.na && b0 + j < p.nb) { two = join(two, Two(i, norms[p.a + i] + norms[p.b + b0 + j] - 2.0 * s[r][c], FAR)); }
-      }
-      keep(j * 16u + ty, two);
-    }
-    workgroupBarrier();
-    if (t < 64u && b0 + t < p.nb) {
-      var two = Two(NONE, FAR, FAR);
-      for (var q = 0u; q < 16u; q++) { two = join(two, held(t * 16u + q)); }
-      parts[p.parts + w.y * p.nb + b0 + t] = pack(two);
-    }
-    workgroupBarrier();
   }
-  if (t < 64u && row0 + t < p.na) { rows[p.rows + row0 + t] = pack(run); }
 }
 
-@compute @workgroup_size(64)
-fn columns(@builtin(local_invocation_id) id: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
-  let w = work[wid.x];
-  let p = pairs[w.x];
-  let j = w.y * 64u + id.x;
-  if (j >= p.nb) { return; }
-  var two = Two(NONE, FAR, FAR);
-  for (var k = 0u; k < p.blocks; k++) { two = join(two, unpack(parts[p.parts + k * p.nb + j])); }
-  cols[p.cols + j] = pack(two);
-}
+var<workgroup> list: array<u32, 64>; // rows of the block that have one clearly nearest
+var<workgroup> many: atomic<u32>;
+var<workgroup> all: u32;
+var<workgroup> next: array<vec4<f32>, 64>;
 
 @compute @workgroup_size(64)
-fn settle(@builtin(local_invocation_id) id: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
+fn settle(@builtin(local_invocation_index) t: u32, @builtin(workgroup_id) wid: vec3<u32>) {
   let w = work[wid.x];
   let p = pairs[w.x];
-  let i = w.y * 64u + id.x;
-  if (i >= p.na) { return; }
-  let x = unpack(rows[p.rows + i]);
-  var found = false;
-  if (x.at < p.nb && x.d < rule.ratio2 * x.e) {
-    let y = unpack(cols[p.cols + x.at]);
-    found = y.at == i && y.d < rule.ratio2 * y.e;
+  let row0 = w.y * 64u;
+  if (row0 + t < p.na) {
+    if (rows[p.rows + row0 + t].x != NONE) { list[atomicAdd(&many, 1u)] = row0 + t; }
+    else if (rule.count == 0u) { atomicStore(&out[p.rows + row0 + t], NONE); }
   }
-  if (rule.count == 1u) {
-    if (found) { atomicAdd(&out[w.x], 1u); }
-  } else {
-    atomicStore(&out[p.rows + i], select(NONE, x.at, found));
+  workgroupBarrier();
+  if (t == 0u) { all = atomicLoad(&many); }
+  let n = workgroupUniformLoad(&all);
+  for (var g = 0u; g < n; g += 4u) {
+    // Up to four of them against all of A, which the threads share out.
+    var i: vec4<u32>; var j: vec4<u32>; var d: vec4<f32>;
+    for (var q = 0u; q < 4u; q++) {
+      i[q] = list[min(g + q, n - 1u)];
+      let r = rows[p.rows + i[q]];
+      j[q] = p.b + r.x;
+      d[q] = bitcast<f32>(r.y);
+    }
+    let own = vec4<f32>(norms[j.x], norms[j.y], norms[j.z], norms[j.w]);
+    var least = vec4<f32>(FAR);
+    for (var k = t * 4u; k < p.na; k += 256u) {
+      let a = p.a + k;
+      var s0 = vec4<f32>(0.0); var s1 = vec4<f32>(0.0); var s2 = vec4<f32>(0.0); var s3 = vec4<f32>(0.0);
+      for (var h = 0u; h < 32u; h++) {
+        let at = h >> 2u;
+        let c = h & 3u;
+        let x = vec4<f32>(unpack4xU8(words[j.x * 8u + at][c]));
+        let y = vec4<f32>(unpack4xU8(words[j.y * 8u + at][c]));
+        let z = vec4<f32>(unpack4xU8(words[j.z * 8u + at][c]));
+        let v = vec4<f32>(unpack4xU8(words[j.w * 8u + at][c]));
+        let a0 = vec4<f32>(unpack4xU8(words[a * 8u + at][c]));
+        let a1 = vec4<f32>(unpack4xU8(words[a * 8u + 8u + at][c]));
+        let a2 = vec4<f32>(unpack4xU8(words[a * 8u + 16u + at][c]));
+        let a3 = vec4<f32>(unpack4xU8(words[a * 8u + 24u + at][c]));
+        s0 += vec4<f32>(dot(a0, x), dot(a0, y), dot(a0, z), dot(a0, v));
+        s1 += vec4<f32>(dot(a1, x), dot(a1, y), dot(a1, z), dot(a1, v));
+        s2 += vec4<f32>(dot(a2, x), dot(a2, y), dot(a2, z), dot(a2, v));
+        s3 += vec4<f32>(dot(a3, x), dot(a3, y), dot(a3, z), dot(a3, v));
+      }
+      least = min(least, select(own + norms[a] - 2.0 * s0, vec4<f32>(FAR), vec4<u32>(k) == i));
+      if (k + 1u < p.na) { least = min(least, select(own + norms[a + 1u] - 2.0 * s1, vec4<f32>(FAR), vec4<u32>(k + 1u) == i)); }
+      if (k + 2u < p.na) { least = min(least, select(own + norms[a + 2u] - 2.0 * s2, vec4<f32>(FAR), vec4<u32>(k + 2u) == i)); }
+      if (k + 3u < p.na) { least = min(least, select(own + norms[a + 3u] - 2.0 * s3, vec4<f32>(FAR), vec4<u32>(k + 3u) == i)); }
+    }
+    next[t] = least;
+    workgroupBarrier();
+    if (t < 4u && g + t < n) {
+      var e = FAR;
+      for (var q = 0u; q < 64u; q++) { e = min(e, next[q][t]); }
+      let good = d[t] < rule.ratio2 * e;
+      if (rule.count == 1u) {
+        if (good) { atomicAdd(&out[w.x], 1u); }
+      } else {
+        atomicStore(&out[p.rows + i[t]], select(NONE, j[t] - p.b, good));
+      }
+    }
+    workgroupBarrier();
   }
 }

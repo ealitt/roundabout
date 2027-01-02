@@ -91,7 +91,7 @@ jobs:
         run: |
           sysctl -n machdep.cpu.brand_string hw.ncpu
           p=target/aarch64-apple-darwin/release/examples/place
-          if [ '${{ inputs.sets }}' = chip ]; then cargo test --release -p roundabout-engine --lib --target aarch64-apple-darwin -- --ignored --nocapture how_long; target/aarch64-apple-darwin/release/examples/chip; ROUNDABOUT_TUNING=portable target/aarch64-apple-darwin/release/examples/chip 13; exit; fi
+          if [ '${{ inputs.sets }}' = chip ]; then target/aarch64-apple-darwin/release/examples/chip; exit; fi
           for s in ${{ inputs.sets }}; do
             d=$PWD/sets/$s; mkdir -p $d
             if [ $s = drone ]; then ffmpeg -v error -i ../public/examples/drone/drone.mp4 -vf fps=5 -q:v 3 $d/%04d.jpg

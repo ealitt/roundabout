@@ -10,13 +10,13 @@ fn main() {
     let only: Option<usize> = std::env::args().nth(1).and_then(|v| v.parse().ok());
     let Some(only) = only else {
         // Each in a process of its own, so that one that fails leaves the others alone.
-        for k in 0..14 {
+        for k in 2..15 {
             let _ = std::process::Command::new(std::env::current_exe().unwrap()).arg(k.to_string()).status();
         }
         return;
     };
     let g = Gpu::open(true).unwrap();
-    if only == 13 {
+    if only == 14 {
         return whole(&g);
     }
     let n = 2048usize; // rows a photo
@@ -73,8 +73,10 @@ fn main() {
         ("direct, floats, 4 x 4 a thread", "float4", 1, "", 4usize, 4usize, 64usize),
         ("direct, halves, 4 x 4 a thread", "half4", 2, "float4", 4, 4, 64),
         ("direct, bytes, 4 x 4 a thread", "uchar4", 0, "float4", 4, 4, 64),
-        ("direct, floats, 4 x 8 a thread", "float4", 1, "", 4, 8, 64),
-        ("direct, halves, 2 x 8 a thread", "half4", 2, "float4", 2, 8, 128),
+        ("direct, bytes, 4 x 8 a thread", "uchar4", 0, "float4", 4, 8, 64),
+        ("direct, bytes, 2 x 16 a thread", "uchar4", 0, "float4", 2, 16, 32),
+        ("direct, bytes, 4 x 16 a thread", "uchar4", 0, "float4", 4, 16, 32),
+        ("direct, bytes, 8 x 8 a thread", "uchar4", 0, "float4", 8, 8, 64),
     ] {
         // A group is 32 columns of B wide, so that all its threads walk the same lines of memory.
         let wide = 32 / cols;

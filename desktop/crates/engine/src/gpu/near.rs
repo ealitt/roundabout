@@ -6,8 +6,7 @@ use std::time::Instant;
 use wgpu::{util::DeviceExt, BufferUsages as U};
 
 pub struct Pipes {
-    tile: wgpu::ComputePipeline,
-    columns: wgpu::ComputePipeline,
+    nearest: wgpu::ComputePipeline,
     settle: wgpu::ComputePipeline,
 }
 #[repr(C)]
@@ -18,13 +17,9 @@ struct Pair {
     b: u32,
     nb: u32,
     rows: u32,
-    cols: u32,
-    parts: u32,
-    blocks: u32,
 }
-const RECORD: u64 = 16;
-/// Memory for what the pieces of a pair find before it is joined.
-const PARTS: u64 = 96 << 20;
+/// The steps read a few rows past the last photo's.
+const MORE: usize = 64;
 
 /// The details of every photo, on the card.
 pub struct Near<'a> {
@@ -37,10 +32,11 @@ pub struct Near<'a> {
 impl<'a> Near<'a> {
     pub fn new(gpu: &'a Gpu, all: &[Vec<[u8; 128]>]) -> Result<Self> {
         let total: usize = all.iter().map(Vec::len).sum();
-        if (total as u64 * 128) > gpu.most() || total == 0 {
+        if ((total + MORE) as u64 * 128) > gpu.most() || total == 0 {
             bail!("more details than the card holds at once");
         }
-        let flat = all.concat();
+        let mut flat = all.concat();
+        flat.resize(total + MORE, [0; 128]);
         let norms: Vec<f32> = flat.iter().map(|r| r.iter().map(|v| *v as u32 * *v as u32).sum::<u32>() as f32).collect();
         let (words, norms) = gpu.twice(|| gpu.guarded(|| {
             let b = (gpu.filled(bytemuck::cast_slice(&flat), U::STORAGE), gpu.filled(bytemuck::cast_slice(&norms), U::STORAGE));
@@ -54,19 +50,23 @@ impl<'a> Near<'a> {
     fn size(&self, (a, b): &(usize, usize)) -> (u64, u64) {
         (self.count[*a] as u64, self.count[*b] as u64)
     }
+    /// Multiplications.
+    fn work(&self, p: &(usize, usize)) -> f64 {
+        let (na, nb) = self.size(p);
+        (na.next_multiple_of(64) * nb.next_multiple_of(32) * 128) as f64
+    }
     /// Splits the pairs into jobs. Each is a run of pairs for `matches` or `votes`.
     pub fn jobs(&self, pairs: &[(usize, usize)]) -> Vec<std::ops::Range<usize>> {
         let most = self.gpu.ration("near", 5e9);
         let (mut out, mut from) = (vec![], 0);
-        let (mut work, mut parts, mut groups) = (0.0, 0, 0);
+        let (mut work, mut groups) = (0.0, 0);
         for (k, p) in pairs.iter().enumerate() {
-            let (na, nb) = self.size(p);
-            let (w, m, g) = ((na.next_multiple_of(64) * nb.next_multiple_of(64) * 128) as f64, na.div_ceil(64) * nb * RECORD, na.div_ceil(64).max(nb.div_ceil(64)));
-            if k > from && (work + w > most || parts + m > PARTS.min(self.gpu.most()) || groups + g > 65000) {
+            let (w, g) = (self.work(p), self.size(p).0.div_ceil(64));
+            if k > from && (work + w > most || groups + g > 65000) {
                 out.push(from..k);
-                (from, work, parts, groups) = (k, 0.0, 0, 0);
+                (from, work, groups) = (k, 0.0, 0);
             }
-            (work, parts, groups) = (work + w, parts + m, groups + g);
+            (work, groups) = (work + w, groups + g);
         }
         if from < pairs.len() {
             out.push(from..pairs.len());
@@ -77,42 +77,38 @@ impl<'a> Near<'a> {
         let gpu = self.gpu;
         let pipes = gpu.compiled(&gpu.near, |gpu| {
             let m = gpu.module(include_str!("../shaders/near.wgsl"));
-            Pipes { tile: gpu.native("tile", include_str!("../shaders/near.metal"), 128, 6).unwrap_or_else(|| gpu.pipeline(&m, "tile")), columns: gpu.pipeline(&m, "columns"), settle: gpu.pipeline(&m, "settle") }
+            Pipes { nearest: gpu.pipeline(&m, "nearest"), settle: gpu.pipeline(&m, "settle") }
         })?;
-        let (mut list, mut by_row, mut by_col) = (vec![], vec![], vec![]);
-        let (mut rows, mut cols, mut parts, mut work) = (0u32, 0u32, 0u32, 0.0);
+        let (mut list, mut blocks) = (vec![], vec![]);
+        let (mut rows, mut work) = (0u32, 0.0);
         for (k, p) in pairs.iter().enumerate() {
             let (na, nb) = (self.count[p.0], self.count[p.1]);
-            let blocks = na.div_ceil(64);
-            list.push(Pair { a: self.first[p.0], na, b: self.first[p.1], nb, rows, cols, parts, blocks });
+            list.push(Pair { a: self.first[p.0], na, b: self.first[p.1], nb, rows });
             if nb > 0 {
-                by_row.extend((0..blocks).map(|b| [k as u32, b]));
+                blocks.extend((0..na.div_ceil(64)).map(|b| [k as u32, b]));
             }
-            if na > 0 {
-                by_col.extend((0..nb.div_ceil(64)).map(|b| [k as u32, b]));
-            }
-            (rows, cols, parts) = (rows + na, cols + nb, parts + blocks * nb);
-            work += (na.next_multiple_of(64) as f64) * nb.next_multiple_of(64) as f64 * 128.0;
+            rows += na;
+            work += self.work(p);
         }
         let answers = if count { pairs.len() as u64 } else { rows as u64 } * 4;
-        if by_row.is_empty() || by_col.is_empty() {
+        if blocks.is_empty() {
             return Ok((vec![if count { 0 } else { u32::MAX }; answers as usize / 4], list));
         }
         let _seat = gpu.seat();
         let back = gpu.twice(|| gpu.guarded(|| {
             let stamps = Stamps::new(gpu);
             let given = |d: &[u8]| gpu.filled(d, U::STORAGE);
-            let (p, wr, wc) = (given(bytemuck::cast_slice(&list)), given(bytemuck::cast_slice(&by_row)), given(bytemuck::cast_slice(&by_col)));
-            let room = |n: u32| gpu.buffer(n as u64 * RECORD, U::STORAGE);
-            let (r, c, part) = (room(rows), room(cols), room(parts));
+            let (p, w) = (given(bytemuck::cast_slice(&list)), given(bytemuck::cast_slice(&blocks)));
+            let r = gpu.buffer(rows as u64 * 8, U::STORAGE);
             let rule = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&[(ratio * ratio).to_bits(), count as u32, 0, 0]), usage: U::UNIFORM });
             let out = gpu.buffer(answers, U::STORAGE | U::COPY_SRC | U::COPY_DST);
             let begun = Instant::now();
             let mut e = gpu.encoder();
             e.clear_buffer(&out, 0, Some(answers.next_multiple_of(4)));
-            gpu.pass(&mut e, &pipes.tile, &[(0, p.as_entire_binding()), (1, wr.as_entire_binding()), (2, self.words.as_entire_binding()), (3, self.norms.as_entire_binding()), (4, r.as_entire_binding()), (5, part.as_entire_binding())], (by_row.len() as u32, 1));
-            gpu.pass(&mut e, &pipes.columns, &[(0, p.as_entire_binding()), (1, wc.as_entire_binding()), (5, part.as_entire_binding()), (6, c.as_entire_binding())], (by_col.len() as u32, 1));
-            gpu.pass(&mut e, &pipes.settle, &[(0, p.as_entire_binding()), (1, wr.as_entire_binding()), (4, r.as_entire_binding()), (6, c.as_entire_binding()), (7, out.as_entire_binding()), (8, rule.as_entire_binding())], (by_row.len() as u32, 1));
+            let shared = [(0, p.as_entire_binding()), (1, w.as_entire_binding()), (2, self.words.as_entire_binding()), (3, self.norms.as_entire_binding()), (4, r.as_entire_binding()), (6, rule.as_entire_binding())];
+            gpu.pass(&mut e, &pipes.nearest, &shared, (blocks.len() as u32, 1));
+            let all: Vec<_> = shared.into_iter().chain([(5, out.as_entire_binding())]).collect();
+            gpu.pass(&mut e, &pipes.settle, &all, (blocks.len() as u32, 1));
             let back = gpu.read(e, &stamps, &[(&out, 0, answers)])?;
             gpu.learn("near", work, begun);
             Ok(back)

@@ -147,7 +147,9 @@ impl<'a> Matcher<'a> {
         std::thread::scope(|s| {
             if let Some(g) = self.gpu {
                 s.spawn(|| crate::gpu::pairs::warm(g));
-                s.spawn(|| crate::gpu::fit::warm(g));
+                if self.set.shots.len() >= bundle::MANY {
+                    s.spawn(|| crate::gpu::fit::warm(g));
+                }
             }
             self.choose_and_compare()
         })

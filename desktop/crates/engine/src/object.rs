@@ -40,6 +40,14 @@ pub struct Ready {
     pub report: Report,
 }
 
+impl Ready {
+    /// Without the underside and the filling.
+    pub fn measured_points(&self) -> Cloud {
+        let n = self.measured;
+        Cloud { pos: self.points.pos[..n].to_vec(), nrm: self.points.nrm[..n].to_vec(), col: self.points.col[..n].to_vec() }
+    }
+}
+
 /// Photos that vote on where the object is. More of them add time and little else.
 const VIEWS: usize = 32;
 
